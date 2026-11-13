@@ -2,6 +2,8 @@
 
 A robust, modular RESTful API built with **NestJS** and **TypeScript** for college students to discover campus events, view event details, and browse session schedules.
 
+**GitHub Repository**: [https://github.com/Seya-prog/Campus-events-api](https://github.com/Seya-prog/Campus-events-api)
+
 Built for the **CodeOps Module 4 — Day 56 Practical Exercise**: Routing, Controllers, Parameters, Filtering, and Pagination.
 
 ---
