@@ -1,0 +1,100 @@
+### Campus Events API - REST Client Requests
+@baseUrl = http://localhost:3000/api
+
+### 1. Get all events (Default pagination: page 1, limit 5)
+# Expected: 200 OK with paginated list and X-Total-Count header
+GET {{baseUrl}}/events
+Accept: application/json
+
+### 2. Filter by category
+# Expected: 200 OK with events having category "technology"
+GET {{baseUrl}}/events?category=technology
+Accept: application/json
+
+### 3. Filter by publication status
+# Expected: 200 OK with published events only
+GET {{baseUrl}}/events?isPublished=true
+Accept: application/json
+
+### 4. Sort and paginate
+# Expected: 200 OK sorted by eventDate ascending, page 2 with 2 items per page
+GET {{baseUrl}}/events?sortBy=eventDate&order=asc&page=2&limit=2
+Accept: application/json
+
+### 5. Get upcoming events
+# Expected: 200 OK with events whose date is today or in the future
+GET {{baseUrl}}/events/upcoming
+Accept: application/json
+
+### 6. Get an existing event
+# Expected: 200 OK with details of event 'evt-101'
+GET {{baseUrl}}/events/evt-101
+Accept: application/json
+
+### 7. Request a missing event
+# Expected: 404 Not Found
+GET {{baseUrl}}/events/not-real
+Accept: application/json
+
+### 8. Get sessions for an event
+# Expected: 200 OK with list of sessions belonging to 'evt-101'
+GET {{baseUrl}}/events/evt-101/sessions
+Accept: application/json
+
+### 9. Get a session under its event
+# Expected: 200 OK with details of session 'ses-201' under event 'evt-101'
+GET {{baseUrl}}/events/evt-101/sessions/ses-201
+Accept: application/json
+
+### 9b. Verify session does not belong to selected event
+# Expected: 404 Not Found (ses-203 belongs to evt-102, not evt-101)
+GET {{baseUrl}}/events/evt-101/sessions/ses-203
+Accept: application/json
+
+### 10. Create a valid event
+# Expected: 201 Created with newly created event object and generated ID
+POST {{baseUrl}}/events
+Content-Type: application/json
+
+{
+  "title": "Intro to Cloud Computing",
+  "description": "A beginner-friendly campus workshop.",
+  "location": "Engineering Block, Room 2",
+  "eventDate": "2026-12-04T09:00:00.000Z",
+  "category": "technology",
+  "isPublished": true
+}
+
+### 11. Create an event with missing title (Validation failure)
+# Expected: 400 Bad Request with validation error message
+POST {{baseUrl}}/events
+Content-Type: application/json
+
+{
+  "description": "A beginner-friendly campus workshop.",
+  "location": "Engineering Block, Room 2",
+  "eventDate": "2026-12-04T09:00:00.000Z",
+  "category": "technology",
+  "isPublished": true
+}
+
+### 12. Stretch Challenge: Search by keyword in title
+# Expected: 200 OK matching title words
+GET {{baseUrl}}/events?search=Cloud
+Accept: application/json
+
+### 13. Stretch Challenge: Filter by date range (dateFrom and dateTo)
+# Expected: 200 OK with events between Nov 1, 2026 and Nov 30, 2026
+GET {{baseUrl}}/events?dateFrom=2026-11-01T00:00:00.000Z&dateTo=2026-11-30T23:59:59.999Z
+Accept: application/json
+
+### 14. Stretch Challenge: Reject unsupported sort field
+# Expected: 400 Bad Request
+GET {{baseUrl}}/events?sortBy=unsupportedField
+Accept: application/json
+
+### 15. Stretch Challenge: Route returning only published events
+# Expected: 200 OK with list of all published events
+GET {{baseUrl}}/events/published
+Accept: application/json
+
