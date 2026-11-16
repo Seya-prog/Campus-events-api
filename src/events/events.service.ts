@@ -302,5 +302,16 @@ export class EventsService {
     this.events.push(newEvent);
     return newEvent;
   }
+
+  /**
+   * Delete an event by ID (Admin only operation)
+   */
+  remove(id: string): void {
+    const index = this.events.findIndex((e) => e.id === id);
+    if (index === -1) {
+      throw new NotFoundException(`Event with ID '${id}' not found`);
+    }
+    this.events.splice(index, 1);
+  }
 }
 

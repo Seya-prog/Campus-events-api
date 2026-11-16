@@ -34,6 +34,7 @@ describe('EventsController', () => {
             findSessionsByEventId: vi.fn().mockReturnValue([]),
             findSession: vi.fn().mockReturnValue({ id: 'ses-201' }),
             create: vi.fn().mockReturnValue({ id: 'evt-101' }),
+            remove: vi.fn(),
           },
         },
       ],
@@ -111,6 +112,13 @@ describe('EventsController', () => {
       };
       controller.create(body);
       expect(service.create).toHaveBeenCalledWith(body);
+    });
+  });
+
+  describe('remove', () => {
+    it('should call service.remove with id', () => {
+      controller.remove('evt-101');
+      expect(service.remove).toHaveBeenCalledWith('evt-101');
     });
   });
 });

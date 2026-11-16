@@ -12,6 +12,8 @@ Built for the **CodeOps Module 4 — Day 56 Practical Exercise**: Routing, Contr
 
 - [Overview & Scenario](#overview--scenario)
 - [Architecture & Responsibilities](#architecture--responsibilities)
+- [Middleware Architecture](#middleware-architecture)
+- [Guards & Authorization](#guards--authorization)
 - [Project Setup & Running](#project-setup--running)
 - [API Endpoints](#api-endpoints)
 - [Filtering, Sorting, and Pagination](#filtering-sorting-and-pagination)
@@ -48,9 +50,24 @@ The codebase follows strict separation of concerns:
 
 ```
 src/
-├── app.controller.ts        # Health check root endpoint
-├── app.module.ts            # Root application module wiring
-├── main.ts                  # Bootstrap with /api prefix and global ValidationPipe
+├── app.controller.ts             # Health check root endpoint
+├── app.module.ts                 # Root application module wiring + global middleware
+├── main.ts                       # Bootstrap with /api prefix and global ValidationPipe
+├── common/
+│   ├── decorators/
+│   │   └── roles.decorator.ts             # Custom @Roles(...) metadata decorator
+│   ├── guards/
+│   │   ├── api-key.guard.ts               # Protects mutating routes via X-API-KEY header
+│   │   ├── api-key.guard.spec.ts          # ApiKeyGuard unit tests
+│   │   ├── roles.guard.ts                 # Role-based authorization guard via Reflector
+│   │   └── roles.guard.spec.ts            # RolesGuard unit tests
+│   └── middleware/
+│       ├── request-id.middleware.ts       # Assigns or forwards X-Request-Id header
+│       ├── logger.middleware.ts           # HTTP method, URL, duration, status logger
+│       ├── events-audit.middleware.ts     # Feature-scoped audit header middleware
+│       ├── request-id.middleware.spec.ts  # RequestId middleware unit tests
+│       ├── logger.middleware.spec.ts      # Logger middleware unit tests
+│       └── events-audit.middleware.spec.ts# EventsAudit middleware unit tests
 └── events/
     ├── dto/
     │   ├── create-event.dto.ts       # Validation decorators for event creation
@@ -59,20 +76,75 @@ src/
     ├── entities/
     │   ├── event.entity.ts           # Event model interface
     │   └── session.entity.ts         # Session model interface
-    ├── events.controller.ts          # HTTP routing, @Param/@Query/@Body decorators, headers
-    ├── events.module.ts              # Feature module encapsulation
+    ├── events.controller.ts          # HTTP routing, @Param/@Query/@Body decorators, @UseGuards
+    ├── events.module.ts              # Feature module encapsulation + scoped middleware
     ├── events.service.ts             # In-memory storage, filtering, sorting, pagination logic
     ├── events.controller.spec.ts     # Controller unit tests
     └── events.service.spec.ts        # Service unit tests
 test/
-├── app.e2e-spec.ts          # Root e2e tests
-└── events.e2e-spec.ts       # Full e2e test suite covering all 11+ test scenarios
+├── app.e2e-spec.ts               # Root e2e tests
+└── events.e2e-spec.ts            # Full e2e test suite covering all 11+ scenarios, middleware & guards
 ```
 
-- **Module (`EventsModule`)**: Wires controllers and services; encapsulates feature dependencies.
-- **Controller (`EventsController`)**: Handles HTTP requests, extracts parameters via `@Param()`, `@Query()`, and `@Body()`, sets headers (`X-Total-Count`), and delegates business logic to the service.
+- **Module (`EventsModule`)**: Wires controllers and services; encapsulates feature dependencies and configures feature-scoped middleware.
+- **Controller (`EventsController`)**: Handles HTTP requests, extracts parameters via `@Param()`, `@Query()`, and `@Body()`, protects routes with `@UseGuards()`, sets headers (`X-Total-Count`), and delegates business logic to the service.
 - **Service (`EventsService`)**: Encapsulates business logic, data persistence, filtering, non-mutating sorting, and pagination offset calculations.
 - **DTOs (`Data Transfer Objects`)**: Validates input shapes using `class-validator` and `class-transformer`.
+- **Middleware**: Intercepts the HTTP request-response cycle for tracing, structured logging, and audit tagging.
+- **Guards**: Enforces authentication (`ApiKeyGuard`) and authorization (`RolesGuard`) before route handlers execute.
+
+---
+
+## Middleware Architecture
+
+The application demonstrates both **global middleware** and **feature-scoped middleware** using NestJS `NestModule` and `MiddlewareConsumer`:
+
+### 1. Request ID Middleware (`RequestIdMiddleware`)
+- **Location**: `src/common/middleware/request-id.middleware.ts`
+- **Scope**: Applied globally to all routes (`*`) via `AppModule`.
+- **Purpose**: Generates a cryptographically secure UUID (`node:crypto.randomUUID()`) or preserves an incoming client-provided `x-request-id` header.
+- **Effect**: Attaches the request ID to both `req.headers['x-request-id']` and the outgoing response header `X-Request-Id`, enabling distributed request tracing across services and log records.
+
+### 2. Request Logger Middleware (`LoggerMiddleware`)
+- **Location**: `src/common/middleware/logger.middleware.ts`
+- **Scope**: Applied globally to all routes (`*`) via `AppModule`.
+- **Purpose**: Captures request metadata (HTTP method, original URL, client IP, user agent, and request ID) and listens to the response `finish` event to calculate precise execution duration in milliseconds.
+- **Format**:
+  ```
+  [ReqID: 9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d] GET /api/events 200 - 15ms [Mozilla/5.0...] - 127.0.0.1
+  ```
+- **Log Levels**: Dispatches to `Logger.error()` for $5xx$, `Logger.warn()` for $4xx$, and `Logger.log()` for $2xx/3xx$.
+
+### 3. Events Audit Middleware (`EventsAuditMiddleware`)
+- **Location**: `src/common/middleware/events-audit.middleware.ts`
+- **Scope**: Scoped specifically to `EventsController` via `EventsModule`.
+- **Purpose**: Demonstrates route-specific middleware registration in NestJS; tags responses with `X-Feature-Module: CampusEvents` and records module-level access events.
+
+---
+
+## Guards & Authorization
+
+Guards implement NestJS `CanActivate` to control route access before the handler is invoked:
+
+### 1. API Key Guard (`ApiKeyGuard`)
+- **Location**: `src/common/guards/api-key.guard.ts`
+- **Applied on**: `POST /api/events` via `@UseGuards(ApiKeyGuard)`
+- **Header Required**: `x-api-key: campus-admin-key` (or configurable via `process.env.API_KEY`)
+- **Behavior**:
+  - Valid key $\to$ Request proceeds to event creation handler (`201 Created`).
+  - Missing or invalid key $\to$ Throws `401 Unauthorized` with an explanatory message:
+    ```json
+    {
+      "statusCode": 401,
+      "message": "Unauthorized: Missing or invalid API key. Please provide header 'x-api-key: campus-admin-key'",
+      "error": "Unauthorized"
+    }
+    ```
+
+### 2. Roles Guard (`RolesGuard`) & `@Roles()` Decorator
+- **Location**: `src/common/guards/roles.guard.ts` and `src/common/decorators/roles.decorator.ts`
+- **Purpose**: Demonstrates metadata-driven role authorization using NestJS `Reflector`.
+- **Behavior**: Evaluates `@Roles('admin', ...)` metadata against the request's user role (e.g. `x-user-role: admin`), throwing `403 Forbidden` if permissions are insufficient.
 
 ---
 

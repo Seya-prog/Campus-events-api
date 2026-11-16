@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
@@ -8,8 +9,12 @@ import {
   Post,
   Query,
   Res,
+  UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { Roles } from '../common/decorators/roles.decorator.js';
+import { ApiKeyGuard } from '../common/guards/api-key.guard.js';
+import { RolesGuard } from '../common/guards/roles.guard.js';
 import { CreateEventDto } from './dto/create-event.dto.js';
 import { FindEventsQueryDto } from './dto/find-events-query.dto.js';
 import type { PaginatedEventsResponse } from './dto/paginated-events.dto.js';
@@ -91,13 +96,41 @@ export class EventsController {
 
   /**
    * POST /api/events
-   * Demonstrates @Body() decorator.
+   * Demonstrates @Body(), @UseGuards(ApiKeyGuard, RolesGuard), and @Roles('admin', 'organizer').
    * Creates a new event with validated required fields.
-   * Returns 201 Created on success, 400 Bad Request on invalid payload.
+   * Requires headers:
+   *   - x-api-key: campus-admin-key
+   *   - x-user-role: admin (or organizer)
+   * Returns:
+   *   - 201 Created on success
+   *   - 401 Unauthorized if API key is missing/invalid
+   *   - 403 Forbidden if user lacks required role
+   *   - 400 Bad Request on invalid payload
    */
   @Post()
+  @UseGuards(ApiKeyGuard, RolesGuard)
+  @Roles('admin', 'organizer')
   @HttpCode(HttpStatus.CREATED)
   create(@Body() body: CreateEventDto): Event {
     return this.eventsService.create(body);
+  }
+
+  /**
+   * DELETE /api/events/:id
+   * Demonstrates @UseGuards(RolesGuard) and @Roles('admin').
+   * Deletes an event by ID.
+   * Requires header:
+   *   - x-user-role: admin
+   * Returns:
+   *   - 204 No Content on success
+   *   - 403 Forbidden if user is not an admin
+   *   - 404 Not Found if event does not exist
+   */
+  @Delete(':id')
+  @UseGuards(RolesGuard)
+  @Roles('admin')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  remove(@Param('id') id: string): void {
+    this.eventsService.remove(id);
   }
 }

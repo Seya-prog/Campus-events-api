@@ -51,10 +51,57 @@ Accept: application/json
 GET {{baseUrl}}/events/evt-101/sessions/ses-203
 Accept: application/json
 
-### 10. Create a valid event
+### 9c. ApiKeyGuard check: Create event without API key
+# Expected: 401 Unauthorized
+POST {{baseUrl}}/events
+Content-Type: application/json
+
+{
+  "title": "Unauthorized Event",
+  "description": "Attempting creation without API key.",
+  "location": "Room 101",
+  "eventDate": "2026-12-04T09:00:00.000Z",
+  "category": "technology",
+  "isPublished": true
+}
+
+### 9d. RolesGuard check: Create event with valid API key but missing role
+# Expected: 403 Forbidden
+POST {{baseUrl}}/events
+Content-Type: application/json
+x-api-key: campus-admin-key
+
+{
+  "title": "Role Forbidden Event",
+  "description": "Missing x-user-role header.",
+  "location": "Room 101",
+  "eventDate": "2026-12-04T09:00:00.000Z",
+  "category": "technology",
+  "isPublished": true
+}
+
+### 9e. RolesGuard check: Create event with insufficient role (student)
+# Expected: 403 Forbidden
+POST {{baseUrl}}/events
+Content-Type: application/json
+x-api-key: campus-admin-key
+x-user-role: student
+
+{
+  "title": "Student Forbidden Event",
+  "description": "Student attempting to create event.",
+  "location": "Room 101",
+  "eventDate": "2026-12-04T09:00:00.000Z",
+  "category": "technology",
+  "isPublished": true
+}
+
+### 10. Create a valid event (Protected by ApiKeyGuard + RolesGuard)
 # Expected: 201 Created with newly created event object and generated ID
 POST {{baseUrl}}/events
 Content-Type: application/json
+x-api-key: campus-admin-key
+x-user-role: admin
 
 {
   "title": "Intro to Cloud Computing",
@@ -65,10 +112,12 @@ Content-Type: application/json
   "isPublished": true
 }
 
-### 11. Create an event with missing title (Validation failure)
+### 11. Create an event with missing title (Validation failure with valid key & role)
 # Expected: 400 Bad Request with validation error message
 POST {{baseUrl}}/events
 Content-Type: application/json
+x-api-key: campus-admin-key
+x-user-role: admin
 
 {
   "description": "A beginner-friendly campus workshop.",
@@ -77,6 +126,15 @@ Content-Type: application/json
   "category": "technology",
   "isPublished": true
 }
+
+### 11b. RolesGuard check: Delete event without admin role
+# Expected: 403 Forbidden
+DELETE {{baseUrl}}/events/evt-106
+
+### 11c. RolesGuard check: Delete event with admin role
+# Expected: 204 No Content
+DELETE {{baseUrl}}/events/evt-106
+x-user-role: admin
 
 ### 12. Stretch Challenge: Search by keyword in title
 # Expected: 200 OK matching title words

@@ -1,4 +1,5 @@
-import { Module } from '@nestjs/common';
+import { MiddlewareConsumer, Module, NestModule } from '@nestjs/common';
+import { EventsAuditMiddleware } from '../common/middleware/events-audit.middleware.js';
 import { EventsController } from './events.controller.js';
 import { EventsService } from './events.service.js';
 
@@ -7,5 +8,9 @@ import { EventsService } from './events.service.js';
   providers: [EventsService],
   exports: [EventsService],
 })
-export class EventsModule {}
-
+export class EventsModule implements NestModule {
+  configure(consumer: MiddlewareConsumer) {
+    // Apply feature-scoped middleware specifically to EventsController
+    consumer.apply(EventsAuditMiddleware).forRoutes(EventsController);
+  }
+}

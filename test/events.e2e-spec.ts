@@ -146,8 +146,80 @@ describe('Campus Events API (e2e)', () => {
       .expect(404);
   });
 
-  // Test 10: Create a valid event
-  it('10. POST /api/events - should create event and return 201 Created', async () => {
+  // Guard verification: Unauthorized without API key
+  it('Guard: POST /api/events - should reject request with 401 Unauthorized when x-api-key is missing', async () => {
+    const newEvent = {
+      title: 'Protected Event',
+      description: 'A test event without API key',
+      location: 'Room 101',
+      eventDate: '2026-12-04T09:00:00.000Z',
+      category: 'technology',
+      isPublished: true,
+    };
+
+    await request(app.getHttpServer())
+      .post('/api/events')
+      .send(newEvent)
+      .expect(401);
+  });
+
+  // Guard verification: Unauthorized with wrong API key
+  it('Guard: POST /api/events - should reject request with 401 Unauthorized when x-api-key is invalid', async () => {
+    const newEvent = {
+      title: 'Protected Event',
+      description: 'A test event with wrong API key',
+      location: 'Room 101',
+      eventDate: '2026-12-04T09:00:00.000Z',
+      category: 'technology',
+      isPublished: true,
+    };
+
+    await request(app.getHttpServer())
+      .post('/api/events')
+      .set('x-api-key', 'wrong-key')
+      .send(newEvent)
+      .expect(401);
+  });
+
+  // RolesGuard verification: Forbidden when role is missing
+  it('RolesGuard: POST /api/events - should reject request with 403 Forbidden when x-user-role is missing', async () => {
+    const newEvent = {
+      title: 'Role Protected Event',
+      description: 'Missing role',
+      location: 'Room 101',
+      eventDate: '2026-12-04T09:00:00.000Z',
+      category: 'technology',
+      isPublished: true,
+    };
+
+    await request(app.getHttpServer())
+      .post('/api/events')
+      .set('x-api-key', 'campus-admin-key')
+      .send(newEvent)
+      .expect(403);
+  });
+
+  // RolesGuard verification: Forbidden when role is insufficient
+  it('RolesGuard: POST /api/events - should reject request with 403 Forbidden when x-user-role is student', async () => {
+    const newEvent = {
+      title: 'Role Protected Event',
+      description: 'Student role',
+      location: 'Room 101',
+      eventDate: '2026-12-04T09:00:00.000Z',
+      category: 'technology',
+      isPublished: true,
+    };
+
+    await request(app.getHttpServer())
+      .post('/api/events')
+      .set('x-api-key', 'campus-admin-key')
+      .set('x-user-role', 'student')
+      .send(newEvent)
+      .expect(403);
+  });
+
+  // Test 10: Create a valid event (with valid API key and admin role)
+  it('10. POST /api/events - should create event and return 201 Created when valid x-api-key and x-user-role are provided', async () => {
     const newEvent = {
       title: 'Intro to Cloud Computing Advanced',
       description: 'A deeper dive into Kubernetes, Terraform, and AWS.',
@@ -159,6 +231,8 @@ describe('Campus Events API (e2e)', () => {
 
     const res = await request(app.getHttpServer())
       .post('/api/events')
+      .set('x-api-key', 'campus-admin-key')
+      .set('x-user-role', 'admin')
       .send(newEvent)
       .expect(201);
 
@@ -172,8 +246,8 @@ describe('Campus Events API (e2e)', () => {
       .expect(200);
   });
 
-  // Test 11: Create an event with missing title
-  it('11. POST /api/events - should return 400 Bad Request when title is missing', async () => {
+  // Test 11: Create an event with missing title (with valid API key and admin role)
+  it('11. POST /api/events - should return 400 Bad Request when title is missing even with valid API key and role', async () => {
     const invalidEvent = {
       description: 'Missing title event',
       location: 'Engineering Block, Room 2',
@@ -184,8 +258,29 @@ describe('Campus Events API (e2e)', () => {
 
     await request(app.getHttpServer())
       .post('/api/events')
+      .set('x-api-key', 'campus-admin-key')
+      .set('x-user-role', 'admin')
       .send(invalidEvent)
       .expect(400);
+  });
+
+  // RolesGuard: Delete event requires admin role
+  it('RolesGuard: DELETE /api/events/:id - should return 403 Forbidden without admin role', async () => {
+    await request(app.getHttpServer())
+      .delete('/api/events/evt-106')
+      .expect(403);
+  });
+
+  it('RolesGuard: DELETE /api/events/:id - should delete event with 204 No Content when x-user-role is admin', async () => {
+    await request(app.getHttpServer())
+      .delete('/api/events/evt-106')
+      .set('x-user-role', 'admin')
+      .expect(204);
+
+    // Verify event is deleted
+    await request(app.getHttpServer())
+      .get('/api/events/evt-106')
+      .expect(404);
   });
 
   // Stretch Challenge 1: Title search
@@ -215,5 +310,26 @@ describe('Campus Events API (e2e)', () => {
     res.body.forEach((event: any) => {
       expect(event.isPublished).toBe(true);
     });
+  });
+
+  // Middleware verification tests
+  it('Middleware: should auto-generate X-Request-Id and apply X-Feature-Module headers', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/api/events')
+      .expect(200);
+
+    expect(res.headers['x-request-id']).toBeDefined();
+    expect(res.headers['x-feature-module']).toBe('CampusEvents');
+  });
+
+  it('Middleware: should preserve client-supplied X-Request-Id', async () => {
+    const customTraceId = 'client-trace-id-999';
+    const res = await request(app.getHttpServer())
+      .get('/api/events')
+      .set('X-Request-Id', customTraceId)
+      .expect(200);
+
+    expect(res.headers['x-request-id']).toBe(customTraceId);
+    expect(res.headers['x-feature-module']).toBe('CampusEvents');
   });
 });
