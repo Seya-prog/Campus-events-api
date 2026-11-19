@@ -288,6 +288,163 @@ A ready-to-run REST Client collection is provided in [`requests.http`](file:///c
 | **13**| Date range filter | `GET /api/events?dateFrom=2026-11-01&dateTo=2026-11-30` | `200 OK` | Returns November 2026 events. |
 | **14**| Unsupported sort field | `GET /api/events?sortBy=invalidField` | `400 Bad Request` | Rejects unsupported sort field. |
 | **15**| Published route | `GET /api/events/published` | `200 OK` | Returns all published events. |
+| **16**| ParseIntPipe valid query | `GET /api/events/example?page=2` | `200 OK` | Returns `{"page":2,"message":"Page received successfully"}`. |
+| **17**| ParseIntPipe invalid query | `GET /api/events/example?page=hello` | `400 Bad Request` | Returns 400 validation error (Validation failed via ParseIntPipe). |
+| **18**| TimingInterceptor measurement | `GET /api/events` | `200 OK` | Logs execution start and duration in console. |
+
+---
+
+## 🔄 NestJS Request Lifecycle: How the Four Concepts Work Together
+
+```
+Client Request
+      │
+      ▼
+┌───────────────┐
+│  Middleware   │  ---> Assigns X-Request-Id, logs HTTP method, URL, and audit tag
+└───────┬───────┘
+        ▼
+┌───────────────┐
+│     Guard     │  ---> ApiKeyGuard & RolesGuard check permissions (CanActivate)
+└───────┬───────┘
+        ▼
+┌───────────────┐
+│  Interceptor  │  ---> (Pre) Records request start timestamp via RxJS
+└───────┬───────┘
+        ▼
+┌───────────────┐
+│     Pipe      │  ---> ValidationPipe & ParseIntPipe validate/transform payload & query
+└───────┬───────┘
+        ▼
+┌───────────────┐
+│  Controller   │  ---> EventsController maps HTTP method to appropriate handler
+└───────┬───────┘
+        ▼
+┌───────────────┐
+│    Service    │  ---> EventsService executes domain business logic & data persistence
+└───────┬───────┘
+        ▼
+┌───────────────┐
+│  Interceptor  │  ---> (Post) Calculates duration in ms via RxJS tap()
+└───────┬───────┘
+        ▼
+┌───────────────┐
+│ Exception     │  ---> Catches and transforms unhandled exceptions into formatted HTTP errors
+│ Filter        │
+└───────┬───────┘
+        │
+        ▼
+ HTTP Response
+```
+
+### Complete Example Flow: `POST /api/events`
+1. **Step 1 — Middleware (`LoggerMiddleware` & `EventsAuditMiddleware`)**:
+   Captures the incoming request, attaches `X-Request-Id: 25729671-fb36-...`, and logs `POST /api/events`.
+2. **Step 2 — Guard (`ApiKeyGuard` & `RolesGuard`)**:
+   Verifies `x-api-key: campus-admin-key` and checks `x-user-role: organizer`. Rejects with `401 Unauthorized` or `403 Forbidden` if missing.
+3. **Step 3 — Interceptor (`TimingInterceptor`)**:
+   Captures start timestamp (`Date.now()`) and logs `Request started: POST /api/events`.
+4. **Step 4 — Pipe (`ValidationPipe`)**:
+   Validates `CreateEventDto` (`title`, `description`, `location`, `eventDate`, `category`, `isPublished`). If title is missing or date is not ISO 8601, throws `400 Bad Request`.
+5. **Step 5 — Controller (`EventsController.create`)**:
+   Receives the validated DTO body.
+6. **Step 6 — Service (`EventsService.create`)**:
+   Generates a unique ID (`evt-...`), sets default publication status, and saves the new event into the in-memory array.
+7. **Step 7 — Interceptor (`TimingInterceptor` post-handler)**:
+   The RxJS `tap()` operator fires upon completion and logs `Request completed in 8ms [POST /api/events]`.
+8. **Step 8 — Response**:
+   NestJS sends HTTP `201 Created` with the JSON event object back to the client.
+
+---
+
+## 🎯 Backend Testing Checklist
+
+| No. | Test | HTTP Request / Action | Expected Result | Verified Status |
+| :---: | :--- | :--- | :--- | :---: |
+| **1** | GET all events | `GET /api/events` | `200 OK` with paginated event list | ✅ PASS |
+| **2** | Filter by category | `GET /api/events?category=technology` | Matching technology events | ✅ PASS |
+| **3** | Filter by publication status | `GET /api/events?isPublished=true` | Published events only | ✅ PASS |
+| **4** | Sort and paginate | `GET /api/events?sortBy=eventDate&order=asc&page=2&limit=2` | Correct ordering and page | ✅ PASS |
+| **5** | Get upcoming events | `GET /api/events/upcoming` | Events dated today or later | ✅ PASS |
+| **6** | Get existing event | `GET /api/events/evt-101` | `200 OK` with event details | ✅ PASS |
+| **7** | Get missing event | `GET /api/events/not-real` | `404 Not Found` | ✅ PASS |
+| **8** | Get event sessions | `GET /api/events/evt-101/sessions` | Related sessions list | ✅ PASS |
+| **9** | Create valid event | `POST /api/events` (with key & role) | `201 Created` with new event | ✅ PASS |
+| **10**| Create invalid event | `POST /api/events` (missing title) | `400 Bad Request` | ✅ PASS |
+| **11**| Middleware | `GET /api/events` | Request method, URL & duration logged | ✅ PASS |
+| **12**| Guard | `POST /api/events` (without `x-api-key`) | `401 Unauthorized` | ✅ PASS |
+| **13**| Interceptor | `GET /api/events` | Execution duration logged via `TimingInterceptor` | ✅ PASS |
+| **14**| ParseIntPipe | `GET /api/events/example?page=hello` | `400 Bad Request` | ✅ PASS |
+| **15**| ValidationPipe | `POST /api/events` (empty body) | `400 Bad Request` with field validation errors | ✅ PASS |
+
+---
+
+## 🎓 Backend Viva Questions & Comprehensive Answers
+
+### 1. What is middleware, and when does it run?
+**Answer**: Middleware is a function or `@Injectable()` class implementing `NestMiddleware` that has access to the Express request (`req`), response (`res`), and the `next()` function in the request-response cycle. It runs **first** before route guards, interceptors, pipes, and route handlers. It is ideal for general-purpose cross-cutting concerns such as logging, attaching correlation IDs (`X-Request-Id`), parsing headers, or CORS configuration.
+
+### 2. Why do we call `next()` inside middleware?
+**Answer**: `next()` is a callback passed by the underlying Express engine that passes control to the next middleware in the pipeline, or to route resolution if all middleware has completed. If middleware does not invoke `next()` and does not terminate the request with a response (`res.send()` / `res.end()`), the HTTP request hangs indefinitely and eventually times out.
+
+### 3. What is a request ID, and how can middleware attach one to a request?
+**Answer**: A Request ID (Correlation ID) is a unique token (typically a UUID) assigned to an incoming HTTP request so that all log statements, database queries, and downstream microservice calls associated with that specific request can be traced together. In NestJS, middleware attaches it by inspecting `req.headers['x-request-id']` (preserving any client-provided ID) or generating a new one with `crypto.randomUUID()`. The middleware sets both `req.headers['x-request-id']` and `res.setHeader('X-Request-Id', id)`, making it available to downstream loggers and clients.
+
+### 4. What is a guard?
+**Answer**: A guard is a class annotated with `@Injectable()` that implements the `CanActivate` interface. Guards have a single responsibility: they determine whether a given request should be permitted to reach the route handler based on runtime conditions (such as permissions, API keys, JWT tokens, or user roles).
+
+### 5. What does `CanActivate` do?
+**Answer**: `CanActivate` is the core interface required by all NestJS guards. It declares a single method `canActivate(context: ExecutionContext): boolean | Promise<boolean> | Observable<boolean>`. If it returns `true`, NestJS permits the request to proceed. If it returns `false`, NestJS automatically aborts the request and responds with `403 Forbidden` (or throws an explicit exception such as `UnauthorizedException` for 401).
+
+### 6. What is the difference between authentication and authorization?
+**Answer**:
+- **Authentication (AuthN)**: "Who are you?" Verifies the identity of the client or user (e.g., verifying a valid API key via `ApiKeyGuard`, or verifying a signed JWT token).
+- **Authorization (AuthZ)**: "What are you allowed to do?" Verifies whether the authenticated identity has sufficient permissions or roles to perform the requested operation (e.g., checking if the user role is `admin` via `RolesGuard` before allowing `DELETE /api/events/:id`).
+
+### 7. What is an interceptor?
+**Answer**: An interceptor is an `@Injectable()` class implementing `NestInterceptor`. Inspired by Aspect-Oriented Programming (AOP), interceptors allow developers to bind extra logic **before** and **after** method execution. They can transform returned data, measure execution timing, cache responses, or handle timeouts.
+
+### 8. What does `next.handle()` do?
+**Answer**: In an interceptor, `next` is an instance of `CallHandler`. Invoking `next.handle()` triggers the next handler in the interceptor chain or executes the actual controller method. It returns an RxJS `Observable` containing the response stream produced by the controller.
+
+### 9. Why do we use `tap()` in an interceptor?
+**Answer**: `tap()` is an RxJS operator used to execute a side-effect (such as logging response times or recording metrics) when the Observable emits a value or completes, without mutating or altering the underlying data stream itself.
+
+### 10. What is a pipe?
+**Answer**: A pipe is an `@Injectable()` class implementing `PipeTransform`. Pipes operate on the arguments passed into a controller method right before the method executes. They have two primary use cases:
+1. **Transformation**: Converting input data to the desired format/type (e.g., parsing a string to an integer).
+2. **Validation**: Evaluating input data against validation schemas or DTO decorators, throwing a `400 Bad Request` if invalid.
+
+### 11. What is the difference between `ParseIntPipe` and `ValidationPipe`?
+**Answer**:
+- **`ParseIntPipe`**: A built-in parameter-level transformation pipe that specifically converts a string into a JavaScript integer. If the string contains non-numeric characters (e.g., `"hello"`), it immediately throws `400 Bad Request`.
+- **`ValidationPipe`**: A comprehensive validation and transformation pipe (often applied globally) that leverages `class-validator` and `class-transformer` to validate complex object bodies and query DTOs against class decorator rules (`@IsString()`, `@IsNotEmpty()`, `@Min()`).
+
+### 12. What is a DTO?
+**Answer**: A **Data Transfer Object (DTO)** is an object that defines how data is transmitted over the wire between the client and the server. In NestJS TypeScript, DTOs are written as classes (not interfaces) so that metadata decorators from `class-validator` and `class-transformer` remain available at runtime for automated validation and whitelisting.
+
+### 13. Why should validation happen before the service processes data?
+**Answer**: Validating input at the HTTP transport boundary (via Pipes) prevents corrupted, malformed, or hostile payloads from reaching internal business logic and databases. It ensures that services only execute under valid domain preconditions, protects data integrity, and produces uniform, standardized `400 Bad Request` responses for clients.
+
+### 14. What is the difference between a controller and a service?
+**Answer**:
+- **Controller**: Acts as the HTTP transport layer. It binds routes, parses headers/parameters, triggers guards and validation pipes, sets response status codes/headers, and delegates work to services.
+- **Service**: Implements pure domain business logic, data access, algorithmic transformations, and relational integrity. Services are independent of the HTTP context and can be called from controllers, microservice listeners, WebSockets, or background jobs.
+
+### 15. What happens when a request fails validation?
+**Answer**: When input fails validation in a NestJS pipe (e.g., `ValidationPipe` or `ParseIntPipe`), NestJS immediately halts request execution, prevents the controller handler from running, and throws a `BadRequestException`. The exception filter catches this and formats a standardized JSON response with HTTP status `400 Bad Request`, detailing the validation error messages.
+
+### 16. Can a request pass middleware and still be rejected by a guard?
+**Answer**: **Yes, absolutely**. Middleware runs first in the request lifecycle and inspects or decorates the request without evaluating route permissions. A request will cleanly execute all middleware, but when it reaches the Guard stage, the guard evaluates `canActivate()`. If the user is unauthenticated or lacks the required role, the guard throws `401 Unauthorized` or `403 Forbidden`, halting the request before it ever reaches interceptors, pipes, or the controller.
+
+### 17. How do middleware, guards, interceptors, and pipes differ?
+**Answer**:
+| Component | Primary Question | Lifecycle Order | Access Level | Primary Use Case |
+| :--- | :--- | :---: | :--- | :--- |
+| **Middleware** | *What should happen to the request first?* | 1st | Low-level `req`, `res`, `next()` | Logging, request IDs, CORS, basic header inspection |
+| **Guard** | *Is this request allowed to continue?* | 2nd | `ExecutionContext` | Authentication (API keys, JWT) & Authorization (Roles) |
+| **Interceptor** | *What logic should run before and after the handler?* | 3rd & 5th | Wraps execution stream via RxJS | Execution timing, response transformation, caching |
+| **Pipe** | *Is the incoming parameter/body data valid and properly typed?* | 4th | Method arguments & metadata | Type casting (`ParseIntPipe`), DTO validation (`ValidationPipe`) |
 
 ---
 

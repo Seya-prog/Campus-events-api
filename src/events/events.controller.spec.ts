@@ -101,6 +101,16 @@ describe('EventsController', () => {
     });
   });
 
+  describe('findPageExample', () => {
+    it('should return received page and success message', () => {
+      const result = controller.findPageExample(2);
+      expect(result).toEqual({
+        page: 2,
+        message: 'Page received successfully',
+      });
+    });
+  });
+
   describe('create', () => {
     it('should call service.create with body', () => {
       const body = {

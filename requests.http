@@ -156,3 +156,18 @@ Accept: application/json
 GET {{baseUrl}}/events/published
 Accept: application/json
 
+### 16. ParseIntPipe: Valid numeric input
+# Expected: 200 OK with parsed page number
+GET {{baseUrl}}/events/example?page=2
+Accept: application/json
+
+### 17. ParseIntPipe: Invalid numeric input
+# Expected: 400 Bad Request
+GET {{baseUrl}}/events/example?page=hello
+Accept: application/json
+
+### 18. TimingInterceptor: Request is measured and logged
+# Expected: 200 OK with timing logged in console
+GET {{baseUrl}}/events
+Accept: application/json
+

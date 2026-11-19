@@ -6,15 +6,18 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  ParseIntPipe,
   Post,
   Query,
   Res,
   UseGuards,
+  UseInterceptors,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { Roles } from '../common/decorators/roles.decorator.js';
 import { ApiKeyGuard } from '../common/guards/api-key.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
+import { TimingInterceptor } from '../common/interceptors/timing.interceptor.js';
 import { CreateEventDto } from './dto/create-event.dto.js';
 import { FindEventsQueryDto } from './dto/find-events-query.dto.js';
 import type { PaginatedEventsResponse } from './dto/paginated-events.dto.js';
@@ -22,6 +25,7 @@ import type { Event } from './entities/event.entity.js';
 import type { Session } from './entities/session.entity.js';
 import { EventsService } from './events.service.js';
 
+@UseInterceptors(TimingInterceptor)
 @Controller('events')
 export class EventsController {
   constructor(private readonly eventsService: EventsService) {}
@@ -60,6 +64,19 @@ export class EventsController {
   @Get('published')
   findPublished(): Event[] {
     return this.eventsService.findPublished();
+  }
+
+  /**
+   * Routing Rule: Static route declared before :id route!
+   * GET /api/events/example?page=2
+   * Demonstrates ParseIntPipe parameter validation and transformation.
+   */
+  @Get('example')
+  findPageExample(@Query('page', ParseIntPipe) page: number) {
+    return {
+      page,
+      message: 'Page received successfully',
+    };
   }
 
   /**
