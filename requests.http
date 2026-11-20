@@ -171,3 +171,112 @@ Accept: application/json
 GET {{baseUrl}}/events
 Accept: application/json
 
+### ===================================================================
+### JWT AUTHENTICATION ENDPOINTS (Module 4, Day 61)
+### ===================================================================
+
+### 19. Auth: Register a new user
+# Expected: 201 Created with safe user object (id, email, roles)
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "almaz@example.et",
+  "password": "Password123!"
+}
+
+### 20. Auth: Register duplicate email
+# Expected: 409 Conflict
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "almaz@example.et",
+  "password": "Password123!"
+}
+
+### 21. Auth: Register invalid email
+# Expected: 400 Bad Request
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "not-an-email",
+  "password": "Password123!"
+}
+
+### 22. Auth: Register short password
+# Expected: 400 Bad Request
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "new@example.et",
+  "password": "123"
+}
+
+### 23. Auth: Register with non-whitelisted property (roles)
+# Expected: 400 Bad Request (forbidNonWhitelisted)
+POST {{baseUrl}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "new@example.et",
+  "password": "Password123!",
+  "roles": ["admin"]
+}
+
+### 24. Auth: Login with valid credentials
+# Expected: 200/201 OK with accessToken and refreshToken
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "almaz@example.et",
+  "password": "Password123!"
+}
+
+### 25. Auth: Login with wrong password
+# Expected: 401 Unauthorized (Invalid credentials)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "almaz@example.et",
+  "password": "WrongPassword123!"
+}
+
+### 26. Auth: Login with unknown email
+# Expected: 401 Unauthorized (Invalid credentials - same message)
+POST {{baseUrl}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "unknown@example.et",
+  "password": "Password123!"
+}
+
+### 27. Auth: Protected /auth/me without token
+# Expected: 401 Unauthorized
+GET {{baseUrl}}/auth/me
+
+### 28. Auth: Protected /auth/me with Bearer token
+# Expected: 200 OK with authenticated user { id, email, roles }
+GET {{baseUrl}}/auth/me
+Authorization: Bearer PASTE_ACCESS_TOKEN_HERE
+
+### 29. Auth: Refresh token rotation
+# Expected: 200/201 with newly minted accessToken and rotated refreshToken
+POST {{baseUrl}}/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "PASTE_REFRESH_TOKEN_HERE"
+}
+
+### 30. Auth: Logout (clears refresh hash)
+# Expected: 200/201 with { "message": "Logged out" }
+POST {{baseUrl}}/auth/logout
+Authorization: Bearer PASTE_ACCESS_TOKEN_HERE
+
+

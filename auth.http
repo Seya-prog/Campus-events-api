@@ -1,0 +1,117 @@
+### Campus Events Auth API - REST Client
+@host = http://localhost:3000/api
+@accessToken = PASTE_ACCESS_TOKEN_HERE
+@refreshToken = PASTE_REFRESH_TOKEN_HERE
+
+### 1. Register a new customer
+POST {{host}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "almaz@example.et",
+  "password": "Password123!"
+}
+
+### 2. Try the same email again — expect 409 Conflict
+POST {{host}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "almaz@example.et",
+  "password": "Password123!"
+}
+
+### 3. Invalid email — expect 400 Bad Request
+POST {{host}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "not-an-email",
+  "password": "Password123!"
+}
+
+### 4. Short password (< 8 chars) — expect 400 Bad Request
+POST {{host}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "new@example.et",
+  "password": "123"
+}
+
+### 5. Extra role field (forbidNonWhitelisted) — expect 400 Bad Request
+POST {{host}}/auth/register
+Content-Type: application/json
+
+{
+  "email": "new@example.et",
+  "password": "Password123!",
+  "roles": ["admin"]
+}
+
+### 6. Login with the registered user
+# Response gives accessToken (15m) and refreshToken (7d)
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "almaz@example.et",
+  "password": "Password123!"
+}
+
+### 7. Wrong password — expect 401 Unauthorized (Invalid credentials)
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "almaz@example.et",
+  "password": "WrongPassword123!"
+}
+
+### 8. Unknown email — expect same 401 Unauthorized (Invalid credentials)
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "nobody@example.et",
+  "password": "Password123!"
+}
+
+### 9. Protected route without token — expect 401 Unauthorized
+GET {{host}}/auth/me
+
+### 10. Protected route with valid token — expect 200 and user payload
+GET {{host}}/auth/me
+Authorization: Bearer {{accessToken}}
+
+### 11. Protected route with tampered token — expect 401 Unauthorized
+GET {{host}}/auth/me
+Authorization: Bearer {{accessToken}}x
+
+### 12. Refresh using the refresh token returned by login — expect new token pair
+POST {{host}}/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{refreshToken}}"
+}
+
+### 13. Reusing old refresh token — expect 401 Unauthorized (Rotation invalidates previous)
+POST {{host}}/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{refreshToken}}"
+}
+
+### 14. Logout (protected) — clears refresh hash
+POST {{host}}/auth/logout
+Authorization: Bearer {{accessToken}}
+
+### 15. Attempt refresh after logout — expect 401 Unauthorized
+POST {{host}}/auth/refresh
+Content-Type: application/json
+
+{
+  "refreshToken": "{{refreshToken}}"
+}

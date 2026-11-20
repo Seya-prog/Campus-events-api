@@ -1,5 +1,6 @@
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from './app.module.js';
 
 async function bootstrap() {
@@ -20,6 +21,7 @@ async function bootstrap() {
   app.useGlobalPipes(
     new ValidationPipe({
       whitelist: true,
+      forbidNonWhitelisted: true,
       transform: true,
       transformOptions: {
         enableImplicitConversion: true,
@@ -27,8 +29,19 @@ async function bootstrap() {
     }),
   );
 
+  // Swagger setup with Bearer authentication
+  const config = new DocumentBuilder()
+    .setTitle('Campus Events API')
+    .setDescription('Authentication and protected routes')
+    .setVersion('1.0')
+    .addBearerAuth()
+    .build();
+  const document = SwaggerModule.createDocument(app, config);
+  SwaggerModule.setup('api/docs', app, document);
+
   const port = process.env.PORT ?? 3000;
   await app.listen(port);
   console.log(`Campus Events API is running on http://localhost:${port}/api`);
+  console.log(`Swagger documentation available at http://localhost:${port}/api/docs`);
 }
 await bootstrap();

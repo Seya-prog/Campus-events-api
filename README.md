@@ -480,3 +480,151 @@ Separating the controller and service enforces the **Single Responsibility Princ
 ### 6. What status code should be returned when an event does not exist, and why?
 **`404 Not Found`**.
 The HTTP 404 status code signifies that the server cannot locate the specific resource requested by the URI. When a client requests `GET /api/events/not-real`, the server successfully parses the request but finds no entity matching that ID. Returning `404 Not Found` accurately informs the client that the targeted resource does not exist, distinguishing it from `400 Bad Request` (client syntax error in request payload or parameter types) and `500 Internal Server Error` (an unhandled server failure).
+
+---
+
+## Authentication with JWT (Module 4, Day 61)
+
+Replaced temporary API-key authentication with production-grade, state-of-the-art **JSON Web Token (JWT) Authentication** featuring **Argon2id password hashing**, **refresh token rotation**, **global route protection via `APP_GUARD`**, and **Swagger Bearer documentation**.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Client
+    participant Controller as AuthController
+    participant Guard as JwtAuthGuard (Global)
+    participant Service as AuthService
+    participant Users as UsersService
+    participant Argon2
+    participant JWT as JwtService
+
+    %% Registration
+    Note over Client,Users: 1. User Registration Flow
+    Client->>Controller: POST /api/auth/register { email, password }
+    Controller->>Service: register(dto)
+    Service->>Users: findByEmail(email)
+    Users-->>Service: undefined (not registered)
+    Service->>Argon2: hash(password)
+    Argon2-->>Service: passwordHash
+    Service->>Users: create({ email, passwordHash })
+    Users-->>Service: user
+    Service-->>Client: 201 Created { id, email, roles } (Safe - no hashes)
+
+    %% Login
+    Note over Client,Users: 2. Authentication & Token Issuance
+    Client->>Controller: POST /api/auth/login { email, password }
+    Controller->>Service: login(dto)
+    Service->>Users: findByEmail(email)
+    Users-->>Service: user
+    Service->>Argon2: verify(passwordHash, password)
+    Argon2-->>Service: matches (true)
+    Service->>JWT: signAsync(accessPayload, 15m)
+    Service->>JWT: signAsync(refreshPayload, 7d)
+    Service->>Argon2: hash(refreshToken)
+    Argon2-->>Service: refreshHash
+    Service->>Users: setRefreshHash(id, refreshHash)
+    Service-->>Client: 200 OK { accessToken, refreshToken }
+
+    %% Protected Route
+    Note over Client,Users: 3. Accessing Protected Route
+    Client->>Guard: GET /api/auth/me (Authorization: Bearer <token>)
+    Guard->>Guard: Reflector.getAllAndOverride(IS_PUBLIC) -> false
+    Guard->>JWT: Passport JWT Strategy verify(token, JWT_ACCESS_SECRET)
+    JWT-->>Guard: req.user = { id, email, roles }
+    Guard->>Controller: Allow request to execute
+    Controller-->>Client: 200 OK req.user
+
+    %% Refresh Rotation
+    Note over Client,Users: 4. Refresh Token Rotation
+    Client->>Controller: POST /api/auth/refresh { refreshToken }
+    Controller->>Service: refresh(token)
+    Service->>JWT: verifyAsync(token, JWT_REFRESH_SECRET)
+    Service->>Users: findById(payload.sub)
+    Service->>Argon2: verify(user.refreshHash, token)
+    Argon2-->>Service: matches (true)
+    Service->>JWT: Mint new accessToken & rotated refreshToken
+    Service->>Argon2: hash(newRefreshToken)
+    Service->>Users: setRefreshHash(id, newRefreshHash)
+    Service-->>Client: 200 OK { accessToken, newRefreshToken }
+
+    %% Logout
+    Note over Client,Users: 5. Secure Logout
+    Client->>Controller: POST /api/auth/logout (Bearer <token>)
+    Controller->>Service: logout(req.user.id)
+    Service->>Users: setRefreshHash(id, null)
+    Service-->>Client: 200 OK { message: "Logged out" }
+```
+
+### Key Security & Architecture Implementation Details
+
+1. **Password Hashing with Argon2**:
+   - Passwords are never stored in plaintext. They are hashed using `argon2.hash()` with secure salt generation and verified via `argon2.verify()`.
+   - The User model stores `passwordHash` and `refreshHash`. Response DTOs explicitly exclude sensitive hashes.
+
+2. **Dual-Token Architecture (Access & Refresh)**:
+   - **Access Token**: Short-lived (15 minutes), signed with `JWT_ACCESS_SECRET`, algorithm `HS256`. Payload contains `sub`, `email`, and `roles`.
+   - **Refresh Token**: Long-lived (7 days), signed with a distinct secret `JWT_REFRESH_SECRET`, algorithm `HS256`. Payload contains only `sub` (minimal privilege).
+
+3. **Refresh Token Rotation & Storage**:
+   - Live refresh tokens are never stored in plaintext in the database. Only their Argon2 hash is stored (`refreshHash`).
+   - Every successful refresh rotates both tokens: a new refresh token is minted, and its hash replaces the existing `refreshHash`. Reusing an old refresh token is immediately rejected with `401 Unauthorized`.
+
+4. **Global Guard by Default (`APP_GUARD`)**:
+   - Registered `JwtAuthGuard` globally in `AppModule` using NestJS `APP_GUARD`.
+   - Every route across the entire application is protected by default.
+   - Public endpoints explicitly opt out using the custom `@Public()` decorator:
+     - `POST /api/auth/register` (`@Public()`)
+     - `POST /api/auth/login` (`@Public()`)
+     - `POST /api/auth/refresh` (`@Public()`)
+     - `GET /api/events` and public event discovery endpoints (`@Public()`)
+   - Protected endpoints (such as `GET /api/auth/me`, `POST /api/auth/logout`, `POST /api/events`, `DELETE /api/events/:id`) require valid authentication.
+
+5. **Anti-Enumeration Credentials Check**:
+   - `AuthService.login()` returns the identical error `UnauthorizedException('Invalid credentials')` whether the email does not exist or the password is incorrect, completely thwarting account enumeration attacks.
+
+6. **Swagger Documentation with Bearer Auth**:
+   - Swagger OpenAPI document configured with `.addBearerAuth()` in `src/main.ts`, enabling direct token-based testing through the interactive UI at `http://localhost:3000/api/docs`.
+
+---
+
+### Acceptance Checklist Results
+
+| # | Requirement | Status | Verification Method |
+|---|---|:---:|---|
+| 1 | Register a new user successfully | **PASS** | `POST /api/auth/register` returns 201 with `id`, `email`, `roles` |
+| 2 | Duplicate registration returns 409 Conflict | **PASS** | Throws `ConflictException('Email already registered')` |
+| 3 | Invalid DTO returns 400 Bad Request | **PASS** | Validated via `class-validator` (@IsEmail, @MinLength) |
+| 4 | Responses never expose passwordHash or refreshHash | **PASS** | Unit tests verify fields are completely omitted |
+| 5 | Login succeeds and returns accessToken + refreshToken | **PASS** | `POST /api/auth/login` returns token pair |
+| 6 | Unknown email and wrong password produce identical 401 | **PASS** | Both throw `UnauthorizedException('Invalid credentials')` |
+| 7 | Tampered access token returns 401 | **PASS** | Passport JWT strategy fails HMAC verification |
+| 8 | Refresh verifies stored hash and rotates tokens | **PASS** | Successfully returns new token pair and rotates hash |
+| 9 | Reusing old refresh token returns 401 | **PASS** | Stored hash mismatch throws `UnauthorizedException` |
+| 10 | Logout clears refresh hash | **PASS** | Sets `user.refreshHash` to `null` |
+| 11 | Public routes work without token; protected do not | **PASS** | `@Public()` routes bypass global `JwtAuthGuard` |
+| 12 | API-key guard replaced by JWT authentication | **PASS** | `EventsController` secured via global JWT + `RolesGuard` |
+| 13 | No real secrets committed to Git | **PASS** | `.env` added to `.gitignore`, `.env.example` provided |
+
+---
+
+### Review Questions & Answers (Section 9)
+
+#### 1. A JWT is encrypted, so can we safely put a customer's phone number in its payload?
+**No.** A standard JWT is signed and Base64URL-encoded, not encrypted. Anyone who intercepts or reads the token can decode and inspect its payload using tools like `jwt.io` without needing the secret key. The cryptographic signature only proves that the payload has not been tampered with; it does not ensure confidentiality. Private or sensitive personally identifiable information (such as passwords, credit card numbers, or phone numbers) must never be stored in a standard JWT payload.
+
+#### 2. Give one real situation where server-side sessions are preferable to JWTs.
+Server-side sessions are preferable in systems that require **instant, centralized session revocation**, such as high-security banking portals, healthcare record management, or administrative control panels. With server-side sessions, an administrator can instantly revoke access or terminate a compromised session by deleting the session record in Redis or PostgreSQL. With stateless JWTs, an issued access token remains cryptographically valid until its expiration timestamp (`exp`), making immediate revocation without auxiliary state (like a distributed denylist) difficult.
+
+#### 3. Why is SHA-256 not a suitable password-storage algorithm, even though it is useful for file checksums?
+SHA-256 is an cryptographic hash algorithm engineered for speed and high throughput (ideal for verifying multi-gigabyte file checksums). However, hardware speed is an extreme vulnerability for passwords: modern GPUs and ASICs can compute billions of SHA-256 hashes per second, making brute-force and dictionary attacks trivially fast. Password storage requires a **slow, memory-hard, salted Key Derivation Function (KDF)** such as **Argon2id**, **bcrypt**, or **scrypt** that intentionally consumes configurable CPU cycles and RAM, making automated brute-force attacks computationally and economically infeasible.
+
+#### 4. Why should unknown email and wrong password produce the same login response?
+If the server returns different error messages (e.g., `"Email not found"` vs `"Incorrect password"`), an external attacker can automate requests against a dictionary of email addresses to discover which individuals are registered users of the platform (**User Enumeration Attack**). Returning the generic error `"Invalid credentials"` with HTTP `401 Unauthorized` in both cases conceals user existence and protects privacy.
+
+#### 5. Why does the refresh token carry only the user ID while the access token carries roles?
+- **Access tokens** are short-lived (e.g., 15 minutes) and sent with frequent API requests. Including roles (`roles: ['admin']`) allows services and guards to make rapid, stateless authorization decisions without querying the user store on every single request.
+- **Refresh tokens** are long-lived (e.g., 7 days) and used exclusively to request a new token pair. If roles were embedded inside a long-lived refresh token, the permissions could become stale or revoked long before the token expires (e.g., if an employee is demoted or terminated). Carrying only the user ID (`sub`) ensures that every time a token pair is refreshed, the backend can query current roles fresh from the database.
+
+#### 6. Does clearing the refresh hash instantly invalidate an already-issued access token?
+**No.** Stateless access tokens are validated cryptographically by inspecting their signature and expiry timestamp (`exp`). Because the server does not check the database on every access-token verification, an access token that has already been issued will remain valid until its expiration time elapses (in our application, up to 15 minutes). Clearing the refresh hash prevents the holder from rotating or obtaining *new* tokens, but immediate revocation of current access tokens requires maintaining a revocation blacklist (e.g., in Redis) or checking token issuance timestamps against a user's `lastRevocationDate`.
+

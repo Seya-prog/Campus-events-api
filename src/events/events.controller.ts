@@ -14,8 +14,8 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import type { Response } from 'express';
+import { Public } from '../auth/decorators/public.decorator.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
-import { ApiKeyGuard } from '../common/guards/api-key.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { TimingInterceptor } from '../common/interceptors/timing.interceptor.js';
 import { CreateEventDto } from './dto/create-event.dto.js';
@@ -33,15 +33,15 @@ export class EventsController {
   /**
    * GET /api/events
    * Returns paginated list of events with optional filtering and sorting.
-   * Demonstrates @Query() decorator and sets X-Total-Count header.
+   * Public route accessible without authentication.
    */
+  @Public()
   @Get()
   findAll(
     @Query() query: FindEventsQueryDto,
     @Res({ passthrough: true }) res: Response,
   ): PaginatedEventsResponse {
     const result = this.eventsService.findAll(query);
-    // Stretch challenge: Set X-Total-Count header with matching count
     res.setHeader('X-Total-Count', result.total.toString());
     return result;
   }
@@ -50,7 +50,9 @@ export class EventsController {
    * Routing Rule: Static routes must be declared before dynamic :id routes!
    * GET /api/events/upcoming
    * Returns events whose date is today or later.
+   * Public route.
    */
+  @Public()
   @Get('upcoming')
   findUpcoming(): Event[] {
     return this.eventsService.findUpcoming();
@@ -59,8 +61,9 @@ export class EventsController {
   /**
    * Routing Rule: Static route declared before :id route!
    * GET /api/events/published
-   * Stretch challenge: Returns only published events.
+   * Public route.
    */
+  @Public()
   @Get('published')
   findPublished(): Event[] {
     return this.eventsService.findPublished();
@@ -70,7 +73,9 @@ export class EventsController {
    * Routing Rule: Static route declared before :id route!
    * GET /api/events/example?page=2
    * Demonstrates ParseIntPipe parameter validation and transformation.
+   * Public route.
    */
+  @Public()
   @Get('example')
   findPageExample(@Query('page', ParseIntPipe) page: number) {
     return {
@@ -83,7 +88,9 @@ export class EventsController {
    * GET /api/events/:id
    * Demonstrates @Param('id') decorator.
    * Returns one event by ID or 404 if missing.
+   * Public route.
    */
+  @Public()
   @Get(':id')
   findOne(@Param('id') id: string): Event {
     return this.eventsService.findOne(id);
@@ -92,7 +99,9 @@ export class EventsController {
   /**
    * GET /api/events/:id/sessions
    * Returns all sessions belonging to the specified event.
+   * Public route.
    */
+  @Public()
   @Get(':id/sessions')
   findSessions(@Param('id') id: string): Session[] {
     return this.eventsService.findSessionsByEventId(id);
@@ -101,8 +110,9 @@ export class EventsController {
   /**
    * GET /api/events/:id/sessions/:sessionId
    * Returns a specific session belonging to the specified event.
-   * Returns 404 if event is missing or if session does not belong to the event.
+   * Public route.
    */
+  @Public()
   @Get(':id/sessions/:sessionId')
   findSession(
     @Param('id') id: string,
@@ -113,19 +123,11 @@ export class EventsController {
 
   /**
    * POST /api/events
-   * Demonstrates @Body(), @UseGuards(ApiKeyGuard, RolesGuard), and @Roles('admin', 'organizer').
-   * Creates a new event with validated required fields.
-   * Requires headers:
-   *   - x-api-key: campus-admin-key
-   *   - x-user-role: admin (or organizer)
-   * Returns:
-   *   - 201 Created on success
-   *   - 401 Unauthorized if API key is missing/invalid
-   *   - 403 Forbidden if user lacks required role
-   *   - 400 Bad Request on invalid payload
+   * Protected route: requires JWT Bearer authentication (via global JwtAuthGuard)
+   * and role check via RolesGuard ('admin' or 'organizer').
    */
   @Post()
-  @UseGuards(ApiKeyGuard, RolesGuard)
+  @UseGuards(RolesGuard)
   @Roles('admin', 'organizer')
   @HttpCode(HttpStatus.CREATED)
   create(@Body() body: CreateEventDto): Event {
@@ -134,14 +136,8 @@ export class EventsController {
 
   /**
    * DELETE /api/events/:id
-   * Demonstrates @UseGuards(RolesGuard) and @Roles('admin').
-   * Deletes an event by ID.
-   * Requires header:
-   *   - x-user-role: admin
-   * Returns:
-   *   - 204 No Content on success
-   *   - 403 Forbidden if user is not an admin
-   *   - 404 Not Found if event does not exist
+   * Protected route: requires JWT Bearer authentication (via global JwtAuthGuard)
+   * and role check via RolesGuard ('admin').
    */
   @Delete(':id')
   @UseGuards(RolesGuard)
