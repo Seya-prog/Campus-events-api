@@ -10,7 +10,6 @@ export interface User {
 
 @Injectable()
 export class UsersService {
-  // Temporary storage for this classroom demonstration.
   private users: User[] = [];
   private nextId = 1;
 
