@@ -1,4 +1,5 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, OnModuleInit } from '@nestjs/common';
+import * as argon2 from 'argon2';
 
 export interface User {
   id: number;
@@ -9,9 +10,23 @@ export interface User {
 }
 
 @Injectable()
-export class UsersService {
+export class UsersService implements OnModuleInit {
   private users: User[] = [];
   private nextId = 1;
+
+  async onModuleInit() {
+    // Seed default classroom demo user so Swagger UI login works immediately
+    if (this.users.length === 0) {
+      const passwordHash = await argon2.hash('Password123!');
+      this.users.push({
+        id: this.nextId++,
+        email: 'almaz@example.et',
+        passwordHash,
+        roles: ['customer', 'organizer', 'admin'],
+        refreshHash: null,
+      });
+    }
+  }
 
   async findByEmail(email: string): Promise<User | undefined> {
     return this.users.find((user) => user.email === email);
