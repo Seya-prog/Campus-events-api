@@ -5,42 +5,34 @@ import {
   Injectable,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import type { Request } from 'express';
 import { ROLES_KEY } from '../decorators/roles.decorator.js';
 
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
 
-  canActivate(context: ExecutionContext): boolean {
-    const requiredRoles = this.reflector.getAllAndOverride<string[]>(
+  canActivate(ctx: ExecutionContext): boolean {
+    const required = this.reflector.getAllAndOverride<string[]>(
       ROLES_KEY,
-      [context.getHandler(), context.getClass()],
+      [ctx.getHandler(), ctx.getClass()],
+    );
+    if (!required?.length) return true;
+
+    const req = ctx.switchToHttp().getRequest();
+    const user = req.user;
+    const userRoles: string[] = Array.isArray(user?.roles)
+      ? user.roles
+      : req.headers?.['x-user-role']
+        ? [String(req.headers['x-user-role']).toLowerCase()]
+        : [];
+
+    const allowed = required.some((role) =>
+      userRoles.map((r) => r.toLowerCase()).includes(role.toLowerCase()),
     );
 
-    if (!requiredRoles || requiredRoles.length === 0) {
-      return true;
+    if (!allowed) {
+      throw new ForbiddenException('Insufficient role');
     }
-
-    const request = context.switchToHttp().getRequest<Request & { user?: { roles?: string[] } }>();
-    const userRoles = Array.isArray(request.user?.roles) ? request.user.roles : [];
-    const roleHeader = request.headers['x-user-role'];
-    const headerRoles = roleHeader ? [String(roleHeader).toLowerCase()] : [];
-    const activeRoles = [
-      ...userRoles.map((r) => r.toLowerCase()),
-      ...headerRoles,
-    ];
-
-    const hasPermission = requiredRoles.some((required) =>
-      activeRoles.includes(required.toLowerCase()),
-    );
-
-    if (!hasPermission) {
-      throw new ForbiddenException(
-        `Forbidden: Insufficient role permissions. Required: [${requiredRoles.join(', ')}]`,
-      );
-    }
-
     return true;
   }
 }

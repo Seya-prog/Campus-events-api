@@ -1,0 +1,181 @@
+### Addis Eats Orders API - REST Client (Module 4 · Day 62)
+@host = http://localhost:3000/api
+
+### 1. Login as Customer 1 (Almaz)
+# @name loginAlmaz
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "almaz@example.et",
+  "password": "Password123!"
+}
+
+### Store Almaz Access Token
+@almazToken = {{loginAlmaz.response.body.accessToken}}
+
+### 2. Login as Customer 2 (Dawit)
+# @name loginDawit
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "dawit@example.et",
+  "password": "Password123!"
+}
+
+### Store Dawit Access Token
+@dawitToken = {{loginDawit.response.body.accessToken}}
+
+### 3. Login as Courier
+# @name loginCourier
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "courier@example.et",
+  "password": "Password123!"
+}
+
+### Store Courier Access Token
+@courierToken = {{loginCourier.response.body.accessToken}}
+
+### 4. Login as Restaurant Owner
+# @name loginRestaurant
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "restaurant@example.et",
+  "password": "Password123!"
+}
+
+### Store Restaurant Access Token
+@restaurantToken = {{loginRestaurant.response.body.accessToken}}
+
+### 5. Login as Staff
+# @name loginStaff
+POST {{host}}/auth/login
+Content-Type: application/json
+
+{
+  "email": "staff@example.et",
+  "password": "Password123!"
+}
+
+### Store Staff Access Token
+@staffToken = {{loginStaff.response.body.accessToken}}
+
+### -------------------------------------------------------------
+### COLLECTION FILTERING BY IDENTITY (GET /orders)
+### -------------------------------------------------------------
+
+### 6. Almaz lists orders (Expect: 3 orders owned by Almaz)
+GET {{host}}/orders
+Authorization: Bearer {{almazToken}}
+
+### 7. Dawit lists orders (Expect: 2 orders owned by Dawit)
+GET {{host}}/orders
+Authorization: Bearer {{dawitToken}}
+
+### 8. Courier lists orders (Expect: orders assigned to courierId 3)
+GET {{host}}/orders
+Authorization: Bearer {{courierToken}}
+
+### 9. Staff lists orders (Expect: all 5 orders)
+GET {{host}}/orders
+Authorization: Bearer {{staffToken}}
+
+### -------------------------------------------------------------
+### INDIVIDUAL ORDER & 403 vs 404 PRIVACY RULES (GET /orders/:id)
+### -------------------------------------------------------------
+
+### 10. Almaz reads her own order 1 (Expect: 200 OK)
+GET {{host}}/orders/1
+Authorization: Bearer {{almazToken}}
+
+### 11. Dawit reads Almaz's order 1 (Expect: 404 Not Found - Privacy Rule: prevents ID harvesting)
+GET {{host}}/orders/1
+Authorization: Bearer {{dawitToken}}
+
+### 12. Staff reads Almaz's order 1 (Expect: 200 OK - Staff bypass)
+GET {{host}}/orders/1
+Authorization: Bearer {{staffToken}}
+
+### -------------------------------------------------------------
+### ROLE CHECKS ON ROUTE (POST /orders)
+### -------------------------------------------------------------
+
+### 13. Customer creates order (Expect: 201 Created)
+POST {{host}}/orders
+Authorization: Bearer {{almazToken}}
+Content-Type: application/json
+
+{
+  "restaurantId": 101,
+  "items": [
+    {
+      "name": "Doro Wat",
+      "quantity": 1,
+      "price": 350
+    }
+  ]
+}
+
+### 14. Courier tries to create order (Expect: 403 Forbidden - Insufficient role)
+POST {{host}}/orders
+Authorization: Bearer {{courierToken}}
+Content-Type: application/json
+
+{
+  "restaurantId": 101,
+  "items": [
+    {
+      "name": "Tibs",
+      "quantity": 1,
+      "price": 250
+    }
+  ]
+}
+
+### -------------------------------------------------------------
+### POLICY-BASED CANCELLATION & SERVICE INVARIANTS (DELETE /orders/:id)
+### -------------------------------------------------------------
+
+### 15. Almaz cancels her own PENDING order 1 (Expect: 200 OK)
+DELETE {{host}}/orders/1
+Authorization: Bearer {{almazToken}}
+
+### 16. Almaz cancels her ON_THE_WAY order 2 (Expect: 404 Not Found - Policy refusal)
+DELETE {{host}}/orders/2
+Authorization: Bearer {{almazToken}}
+
+### 17. Dawit tries to cancel Almaz's order 1 (Expect: 404 Not Found - Privacy refusal)
+DELETE {{host}}/orders/1
+Authorization: Bearer {{dawitToken}}
+
+### 18. Staff cancels DELIVERED order 3 (Expect: 409 Conflict - Service Invariant)
+DELETE {{host}}/orders/3
+Authorization: Bearer {{staffToken}}
+
+### -------------------------------------------------------------
+### STATUS UPDATES (PATCH /orders/:id/status)
+### -------------------------------------------------------------
+
+### 19. Courier moves ON_THE_WAY order 2 to DELIVERED (Expect: 200 OK)
+PATCH {{host}}/orders/2/status
+Authorization: Bearer {{courierToken}}
+Content-Type: application/json
+
+{
+  "status": "DELIVERED"
+}
+
+### 20. Customer tries to update delivery status (Expect: 403 Forbidden - Insufficient role)
+PATCH {{host}}/orders/2/status
+Authorization: Bearer {{almazToken}}
+Content-Type: application/json
+
+{
+  "status": "DELIVERED"
+}

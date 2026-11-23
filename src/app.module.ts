@@ -5,9 +5,11 @@ import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
 import { JwtAuthGuard } from './auth/guards/jwt-auth.guard.js';
+import { RolesGuard } from './common/guards/roles.guard.js';
 import { LoggerMiddleware } from './common/middleware/logger.middleware.js';
 import { RequestIdMiddleware } from './common/middleware/request-id.middleware.js';
 import { EventsModule } from './events/events.module.js';
+import { OrdersModule } from './orders/orders.module.js';
 import { UsersModule } from './users/users.module.js';
 
 @Module({
@@ -18,6 +20,7 @@ import { UsersModule } from './users/users.module.js';
     UsersModule,
     AuthModule,
     EventsModule,
+    OrdersModule,
   ],
   controllers: [AppController],
   providers: [
@@ -25,6 +28,10 @@ import { UsersModule } from './users/users.module.js';
     {
       provide: APP_GUARD,
       useClass: JwtAuthGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: RolesGuard,
     },
   ],
 })

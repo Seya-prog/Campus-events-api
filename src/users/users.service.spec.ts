@@ -12,6 +12,33 @@ describe('UsersService', () => {
     expect(service).toBeDefined();
   });
 
+  describe('onModuleInit', () => {
+    it('seeds users covering all roles (customer, courier, restaurant, staff)', async () => {
+      await service.onModuleInit();
+
+      const almaz = await service.findByEmail('almaz@example.et');
+      expect(almaz).toBeDefined();
+      expect(almaz?.roles).toEqual(['customer']);
+
+      const dawit = await service.findByEmail('dawit@example.et');
+      expect(dawit).toBeDefined();
+      expect(dawit?.roles).toEqual(['customer']);
+
+      const courier = await service.findByEmail('courier@example.et');
+      expect(courier).toBeDefined();
+      expect(courier?.roles).toEqual(['courier']);
+
+      const restaurant = await service.findByEmail('restaurant@example.et');
+      expect(restaurant).toBeDefined();
+      expect(restaurant?.roles).toEqual(['restaurant']);
+      expect(restaurant?.restaurantId).toBe(101);
+
+      const staff = await service.findByEmail('staff@example.et');
+      expect(staff).toBeDefined();
+      expect(staff?.roles).toContain('staff');
+    });
+  });
+
   describe('create', () => {
     it('should create a new user with customer role and null refreshHash', async () => {
       const user = await service.create({

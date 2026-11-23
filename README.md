@@ -628,3 +628,134 @@ If the server returns different error messages (e.g., `"Email not found"` vs `"I
 #### 6. Does clearing the refresh hash instantly invalidate an already-issued access token?
 **No.** Stateless access tokens are validated cryptographically by inspecting their signature and expiry timestamp (`exp`). Because the server does not check the database on every access-token verification, an access token that has already been issued will remain valid until its expiration time elapses (in our application, up to 15 minutes). Clearing the refresh hash prevents the holder from rotating or obtaining *new* tokens, but immediate revocation of current access tokens requires maintaining a revocation blacklist (e.g., in Redis) or checking token issuance timestamps against a user's `lastRevocationDate`.
 
+---
+
+## Authorization & Protected Routes (Module 4, Day 62)
+
+Building on Day 61 authentication (`req.user`), Day 62 establishes fine-grained **authorization** using **Role-Based Access Control (RBAC)**, **Resource Ownership Checks**, and **Policy-Based Access Control (PBAC / ABAC)** with Addis Eats as the primary reference architecture.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Client
+    participant JwtGuard as JwtAuthGuard (APP_GUARD #1)
+    participant RolesGuard as RolesGuard (APP_GUARD #2)
+    participant PolicyGuard as OrderPolicyGuard (@UseGuards)
+    participant Policy as OrderPolicy
+    participant Controller as OrdersController
+    participant Service as OrdersService
+
+    Client->>JwtGuard: HTTP Request (Bearer token)
+    Note over JwtGuard: 1. Authentication Check
+    JwtGuard->>JwtGuard: Verifies JWT & populates req.user = { id, email, roles }
+    JwtGuard->>RolesGuard: Request continues to RolesGuard
+
+    Note over RolesGuard: 2. Role-Based Check (@Roles)
+    RolesGuard->>RolesGuard: Reflector reads @Roles(). Checks req.user.roles.
+    alt User lacks required role
+        RolesGuard-->>Client: 403 Forbidden (Insufficient role)
+    else Role verified or no @Roles
+        RolesGuard->>PolicyGuard: Request continues to PolicyGuard
+    end
+
+    Note over PolicyGuard,Policy: 3. Policy & Ownership Check (@CheckPolicy)
+    PolicyGuard->>Service: findOne(id) (Loads order once)
+    PolicyGuard->>Policy: can(req.user, action, order)
+    alt Policy refusal (e.g. stranger access)
+        Policy-->>PolicyGuard: false
+        Note over PolicyGuard: Privacy Rule: 404 instead of 403 to prevent ID harvesting
+        PolicyGuard-->>Client: 404 Not Found (Order not found)
+    else Policy allows
+        Policy-->>PolicyGuard: true
+        PolicyGuard->>PolicyGuard: req.order = order (reused; zero duplicate query)
+        PolicyGuard->>Controller: Route handler executes
+        Controller->>Service: Executes business logic
+        Service-->>Controller: Returns response
+        Controller-->>Client: 200 OK / 201 Created
+    end
+```
+
+### Key Security & Architecture Implementation Details
+
+1. **Role-Based Access Control (RBAC)**:
+   - Evaluates roles (`customer`, `courier`, `restaurant`, `staff`) stored directly on the real authenticated user (`req.user`).
+   - Registered as a global guard in `AppModule` immediately after `JwtAuthGuard`:
+     ```ts
+     providers: [
+       { provide: APP_GUARD, useClass: JwtAuthGuard },
+       { provide: APP_GUARD, useClass: RolesGuard },
+     ]
+     ```
+   - Routes use `@Roles('staff')` or `@Roles('courier', 'staff')` (either role is permitted).
+
+2. **Policy-Based Access Control (PBAC / ABAC)**:
+   - A single cohesive policy class (`OrderPolicy`) combines **User identity**, **Resource ownership**, and **Resource lifecycle state**:
+     - `read`: Allowed if user is the customer owner, assigned courier, fulfilling restaurant, or staff.
+     - `cancel`: Allowed only if user is customer owner **AND** order status is `PENDING` (or staff).
+     - `updateStatus`: Allowed only if user is assigned courier **AND** order is in `PREPARING` or `ON_THE_WAY` (or staff).
+   - Enforces TypeScript compile-time exhaustiveness checking using a `never` default case (`const unreachable: never = action;`). Adding a new action without a policy implementation triggers a compiler error.
+
+3. **403 Forbidden vs. 404 Not Found (Anti-Harvesting Privacy Standard)**:
+   - Returning `403` on a stranger's resource reveals that the resource exists.
+   - Standard Rule: **Return `404 Not Found` when a caller has no right to know whether a resource exists.** Return `403 Forbidden` only when existence is non-secret, but permission for that specific action is denied.
+   - Formally documented in [docs/api-standard.md](file:///C:/Users/Admin/Campus-events-api/docs/api-standard.md).
+
+4. **Defense in Depth (Guard vs. Service Boundary)**:
+   - **Guards**: Enforce early refusal on HTTP routes before parameter parsing and controller execution.
+   - **Services**: Enforce core business invariants across all callers (HTTP, WebSockets, background tasks). E.g., `OrdersService.cancel()` rejects cancelling a `DELIVERED` order with `409 Conflict`.
+
+5. **Collection Identity Filtering (`GET /api/orders`)**:
+   - Because route-level guards cannot automatically filter arrays, `OrdersService.findAll(req.user)` queries only the records belonging to the current caller:
+     - Customers see only their own orders.
+     - Couriers see only orders assigned to them.
+     - Restaurants see only their restaurant's orders.
+     - Staff members see the full system collection.
+
+6. **OAuth 2.0 and OpenID Connect (OIDC)**:
+   - Documented the 6-step Authorization Code Flow with PKCE, state parameter protection against CSRF, and ID token validation claims (`iss`, `aud`, `sub`, `email`, `exp`).
+
+---
+
+### Acceptance Checklist Results
+
+| # | Requirement | Status | Verification Method |
+|---|---|:---:|---|
+| 1 | Authorization matrix matches written rules | **PASS** | Validated via `OrderPolicy` and `OrderPolicyGuard` |
+| 2 | Stranger's order returns 404, not 403, under privacy rule | **PASS** | `GET /api/orders/1` by Dawit returns `404 Not Found` |
+| 3 | `GET /orders` returns only the customer's orders | **PASS** | Almaz sees 3 orders; Dawit sees 2 orders |
+| 4 | Adding an action without a policy implementation causes compiler error | **PASS** | Enforced by `const unreachable: never = action;` |
+| 5 | At least four tests assert a refusal | **PASS** | 12 refusal tests in `order.policy.spec.ts` |
+| 6 | API standard documents the 403/404 decision | **PASS** | Documented in `docs/api-standard.md` |
+
+---
+
+### Review Questions & Answers (Section 11)
+
+#### 1. A customer requests another customer's order and receives 403. What can an attacker learn, and how can you prevent it?
+**What an attacker learns**: A `403 Forbidden` confirms that the resource ID exists in the database and belongs to an active account. By automating sequential requests, an attacker can enumerate order volume, customer activity, and business scale (**Resource ID Harvesting**).  
+**How to prevent it**: Return `404 Not Found` whenever a user has no right to see whether a resource exists. Internally, log the security event with the actual caller ID for audit and intrusion detection.
+
+#### 2. You demote a user from staff to customer. When does it take effect if roles are in the token? Name two ways to make it sooner and their costs.
+**When it takes effect**: The demotion does not take effect until the access token expires (in our app, up to 15 minutes), because stateless tokens carry a snapshot of roles from the moment of login.  
+**Two ways to enforce it sooner**:
+1. *Shorten access-token lifetime* (e.g. 2 to 5 minutes): Forces clients to refresh frequently. *Cost*: Higher volume of refresh requests to the backend.
+2. *Validate roles against the database on each request* (inside `JwtStrategy.validate`): Instantly reflects role changes. *Cost*: Converts stateless token verification into a stateful database lookup on every single API request.
+
+#### 3. Give one rule a role check cannot express. What extra information does it need?
+**Rule**: *"A customer may cancel an order only while it is PENDING."*  
+**Extra information needed**: A role check only knows the user is a `customer`. It needs:
+1. The **resource owner ID** (`order.customerId === req.user.id`) to confirm ownership.
+2. The **resource state** (`order.status === 'PENDING'`) to confirm the action is permissible.
+
+#### 4. Why can ownership belong in a guard? When is a service check essential?
+- **Ownership in a guard**: Allows fast, early refusal before pipes, validation, and route handlers execute, preventing unnecessary compute work and database locks.
+- **Service check is essential**: Guards only protect HTTP routes. Non-HTTP callers (background queue workers, scheduled cron jobs, event-driven handlers, internal service-to-service calls) bypass guards completely. The service must enforce core business invariants (such as rejecting cancellation of a `DELIVERED` order) to guarantee system integrity regardless of entry point.
+
+#### 5. Correct: “We use OAuth to log our users in.” What does OAuth do, and what does OIDC add?
+**OAuth 2.0**: An authorization and delegation framework. It allows an application to request scoped access to user resources hosted on another service without obtaining the user's password. It issues an *access token* for API access, not proof of identity.  
+**OpenID Connect (OIDC)**: An identity and authentication layer built on top of OAuth 2.0. It provides an *ID token* (a signed JWT containing verified identity claims such as `sub`, `email`, and `iss`) that reliably proves who the authenticated person is.
+
+#### 6. Why does Addis Eats issue its own tokens after the provider callback?
+External provider tokens (e.g. from Google or Apple) are intended exclusively for the provider's resource servers and do not contain Addis Eats domain-specific roles (`courier`, `restaurant`, `staff`), ownership scopes, or session revocation mechanisms. After verifying the external ID token, Addis Eats provisions or matches the internal user, determines their internal permissions, and issues its own access and refresh tokens.
+
+

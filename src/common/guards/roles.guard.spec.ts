@@ -13,8 +13,11 @@ describe('RolesGuard', () => {
     guard = new RolesGuard(reflector);
   });
 
-  const createMockContext = (headers: Record<string, string>): ExecutionContext => {
-    const req = { headers } as unknown as Request;
+  const createMockContext = (
+    headers: Record<string, string> = {},
+    user?: { roles: string[] },
+  ): ExecutionContext => {
+    const req = { headers, user } as unknown as Request;
     return {
       getHandler: vi.fn(),
       getClass: vi.fn(),
@@ -26,23 +29,35 @@ describe('RolesGuard', () => {
 
   it('should allow access when no roles are required on handler/class', () => {
     vi.spyOn(reflector, 'getAllAndOverride').mockReturnValue(undefined);
-    const context = createMockContext({});
+    const context = createMockContext();
     expect(guard.canActivate(context)).toBe(true);
   });
 
-  it('should allow access when user possesses the required role', () => {
+  it('should allow access when authenticated user has the required role on req.user.roles', () => {
+    vi.spyOn(reflector, 'getAllAndOverride').mockReturnValue(['staff']);
+    const context = createMockContext({}, { roles: ['staff'] });
+    expect(guard.canActivate(context)).toBe(true);
+  });
+
+  it('should allow access when either role in @Roles matches (e.g. courier or staff)', () => {
+    vi.spyOn(reflector, 'getAllAndOverride').mockReturnValue(['courier', 'staff']);
+    const context = createMockContext({}, { roles: ['courier'] });
+    expect(guard.canActivate(context)).toBe(true);
+  });
+
+  it('should throw ForbiddenException ("Insufficient role") when authenticated user lacks the required role', () => {
+    vi.spyOn(reflector, 'getAllAndOverride').mockReturnValue(['staff']);
+    const context = createMockContext({}, { roles: ['customer'] });
+    expect(() => guard.canActivate(context)).toThrow(new ForbiddenException('Insufficient role'));
+  });
+
+  it('should allow access when user possesses role via legacy x-user-role header', () => {
     vi.spyOn(reflector, 'getAllAndOverride').mockReturnValue(['admin']);
     const context = createMockContext({ 'x-user-role': 'admin' });
     expect(guard.canActivate(context)).toBe(true);
   });
 
-  it('should throw ForbiddenException when user lacks the required role', () => {
-    vi.spyOn(reflector, 'getAllAndOverride').mockReturnValue(['admin']);
-    const context = createMockContext({ 'x-user-role': 'student' });
-    expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
-  });
-
-  it('should throw ForbiddenException when x-user-role header is missing', () => {
+  it('should throw ForbiddenException when user lacks role and has neither token roles nor header', () => {
     vi.spyOn(reflector, 'getAllAndOverride').mockReturnValue(['admin']);
     const context = createMockContext({});
     expect(() => guard.canActivate(context)).toThrow(ForbiddenException);
