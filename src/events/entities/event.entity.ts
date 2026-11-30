@@ -6,5 +6,7 @@ export interface Event {
   eventDate: string; // ISO 8601 date string
   category: string;
   isPublished: boolean;
+  /** ID of the organizer who owns this event (undefined = system/admin-created) */
+  organizerId?: number;
 }
 

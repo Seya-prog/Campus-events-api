@@ -5,10 +5,18 @@ import {
 } from '@nestjs/common';
 import { CreateEventDto } from './dto/create-event.dto.js';
 import { FindEventsQueryDto } from './dto/find-events-query.dto.js';
+import { PublishEventDto } from './dto/publish-event.dto.js';
 import { PaginatedEventsResponse } from './dto/paginated-events.dto.js';
+import { UpdateEventDto } from './dto/update-event.dto.js';
 import { Event } from './entities/event.entity.js';
 import { Session } from './entities/session.entity.js';
 
+/**
+ * organizerId mapping for seeded events:
+ *   organizer1@campus.et  = user id 6  → owns evt-101, evt-102
+ *   organizer2@campus.et  = user id 7  → owns evt-103
+ *   (evt-104..106 are admin-created: organizerId undefined)
+ */
 @Injectable()
 export class EventsService {
   private events: Event[] = [
@@ -21,6 +29,7 @@ export class EventsService {
       eventDate: '2026-12-04T09:00:00.000Z',
       category: 'technology',
       isPublished: true,
+      organizerId: 6, // organizer1@campus.et
     },
     {
       id: 'evt-102',
@@ -31,6 +40,7 @@ export class EventsService {
       eventDate: '2026-11-20T10:00:00.000Z',
       category: 'career',
       isPublished: true,
+      organizerId: 6, // organizer1@campus.et
     },
     {
       id: 'evt-103',
@@ -41,6 +51,7 @@ export class EventsService {
       eventDate: '2026-12-15T14:00:00.000Z',
       category: 'technology',
       isPublished: true,
+      organizerId: 7, // organizer2@campus.et
     },
     {
       id: 'evt-104',
@@ -51,6 +62,7 @@ export class EventsService {
       eventDate: '2026-10-10T11:00:00.000Z',
       category: 'technology',
       isPublished: true,
+      // organizerId undefined → admin-created, only admin can update/delete
     },
     {
       id: 'evt-105',
@@ -61,6 +73,7 @@ export class EventsService {
       eventDate: '2027-03-25T18:00:00.000Z',
       category: 'arts',
       isPublished: false,
+      // organizerId undefined → admin-created
     },
     {
       id: 'evt-106',
@@ -71,6 +84,7 @@ export class EventsService {
       eventDate: '2026-11-18T16:00:00.000Z',
       category: 'sports',
       isPublished: true,
+      // organizerId undefined → admin-created
     },
   ];
 
@@ -269,9 +283,9 @@ export class EventsService {
   }
 
   /**
-   * Create a new event
+   * Create a new event, recording the creator's id as organizerId
    */
-  create(dto: CreateEventDto): Event {
+  create(dto: CreateEventDto, organizerId?: number): Event {
     if (
       !dto.title ||
       !dto.description ||
@@ -296,7 +310,8 @@ export class EventsService {
       location: dto.location,
       eventDate: new Date(dto.eventDate).toISOString(),
       category: dto.category,
-      isPublished: dto.isPublished ?? true,
+      isPublished: dto.isPublished ?? false,
+      organizerId,
     };
 
     this.events.push(newEvent);
@@ -304,7 +319,38 @@ export class EventsService {
   }
 
   /**
-   * Delete an event by ID (Admin only operation)
+   * Partially update an event's mutable fields (title, description,
+   * location, eventDate, category). isPublished is intentionally
+   * excluded — use setPublished() for that (admin-only action).
+   */
+  update(id: string, dto: UpdateEventDto): Event {
+    const event = this.findOne(id);
+
+    if (dto.title !== undefined) event.title = dto.title;
+    if (dto.description !== undefined) event.description = dto.description;
+    if (dto.location !== undefined) event.location = dto.location;
+    if (dto.category !== undefined) event.category = dto.category;
+    if (dto.eventDate !== undefined) {
+      if (isNaN(new Date(dto.eventDate).getTime())) {
+        throw new BadRequestException('eventDate must be a valid ISO date');
+      }
+      event.eventDate = new Date(dto.eventDate).toISOString();
+    }
+
+    return event;
+  }
+
+  /**
+   * Publish or unpublish an event (admin-only action).
+   */
+  setPublished(id: string, dto: PublishEventDto): Event {
+    const event = this.findOne(id);
+    event.isPublished = dto.isPublished;
+    return event;
+  }
+
+  /**
+   * Delete an event by ID
    */
   remove(id: string): void {
     const index = this.events.findIndex((e) => e.id === id);

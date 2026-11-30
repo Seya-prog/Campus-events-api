@@ -7,8 +7,10 @@ import {
   HttpStatus,
   Param,
   ParseIntPipe,
+  Patch,
   Post,
   Query,
+  Req,
   Res,
   UseGuards,
   UseInterceptors,
@@ -20,14 +22,19 @@ import {
   ApiResponse,
   ApiTags,
 } from '@nestjs/swagger';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { Public } from '../auth/decorators/public.decorator.js';
+import { CheckEventPolicy } from '../common/decorators/check-event-policy.decorator.js';
 import { Roles } from '../common/decorators/roles.decorator.js';
+import { EventOwnershipGuard } from '../common/guards/event-ownership.guard.js';
 import { RolesGuard } from '../common/guards/roles.guard.js';
 import { TimingInterceptor } from '../common/interceptors/timing.interceptor.js';
+import type { AuthUser } from '../users/users.service.js';
 import { CreateEventDto } from './dto/create-event.dto.js';
 import { FindEventsQueryDto } from './dto/find-events-query.dto.js';
 import type { PaginatedEventsResponse } from './dto/paginated-events.dto.js';
+import { PublishEventDto } from './dto/publish-event.dto.js';
+import { UpdateEventDto } from './dto/update-event.dto.js';
 import type { Event } from './entities/event.entity.js';
 import type { Session } from './entities/session.entity.js';
 import { EventsService } from './events.service.js';
@@ -37,6 +44,8 @@ import { EventsService } from './events.service.js';
 @Controller('events')
 export class EventsController {
   constructor(private readonly eventsService: EventsService) {}
+
+  // ─────────────────────────── Public read routes ───────────────────────────
 
   /**
    * GET /api/events
@@ -115,7 +124,6 @@ export class EventsController {
 
   /**
    * GET /api/events/:id
-   * Demonstrates @Param('id') decorator.
    * Returns one event by ID or 404 if missing.
    * Public route.
    */
@@ -153,7 +161,6 @@ export class EventsController {
   /**
    * GET /api/events/:id/sessions/:sessionId
    * Returns a specific session belonging to the specified event.
-   * Returns 404 if event is missing or if session does not belong to the event.
    * Public route.
    */
   @Public()
@@ -173,10 +180,12 @@ export class EventsController {
     return this.eventsService.findSession(id, sessionId);
   }
 
+  // ────────────────────────── Protected write routes ────────────────────────
+
   /**
    * POST /api/events
-   * Protected route: requires JWT Bearer authentication (via global JwtAuthGuard)
-   * and role check via RolesGuard ('admin' or 'organizer').
+   * Role-level guard: admin or organizer.
+   * Records the caller's id as organizerId so they own the event.
    */
   @ApiBearerAuth()
   @Post()
@@ -185,34 +194,95 @@ export class EventsController {
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({
     summary: 'Create a new event',
-    description: 'Protected endpoint requiring Bearer authentication and organizer or admin role.',
+    description:
+      'Protected endpoint requiring Bearer authentication and organizer or admin role. ' +
+      'The creator is recorded as the event owner (organizerId).',
   })
   @ApiResponse({ status: 201, description: 'Event created successfully' })
   @ApiResponse({ status: 400, description: 'Validation failed' })
   @ApiResponse({ status: 401, description: 'Missing or invalid Bearer token' })
   @ApiResponse({ status: 403, description: 'Forbidden (insufficient role)' })
-  create(@Body() body: CreateEventDto): Event {
-    return this.eventsService.create(body);
+  create(@Body() body: CreateEventDto, @Req() req: Request): Event {
+    const user = req.user as AuthUser;
+    return this.eventsService.create(body, user.id);
+  }
+
+  /**
+   * PATCH /api/events/:id
+   * Resource-level ownership guard: admin OR the organizer who owns the event.
+   * Mutable fields only (title, description, location, eventDate, category).
+   * isPublished is intentionally excluded — use the /publish endpoint.
+   */
+  @ApiBearerAuth()
+  @Patch(':id')
+  @UseGuards(RolesGuard, EventOwnershipGuard)
+  @Roles('admin', 'organizer')
+  @CheckEventPolicy('update')
+  @ApiOperation({
+    summary: 'Update an event',
+    description:
+      'Admin may update any event. Organizer may only update events they own. ' +
+      'isPublished cannot be changed here — use PATCH /events/:id/publish.',
+  })
+  @ApiParam({ name: 'id', example: 'evt-101', description: 'Event ID to update' })
+  @ApiResponse({ status: 200, description: 'Event updated successfully' })
+  @ApiResponse({ status: 400, description: 'Validation failed' })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
+  @ApiResponse({ status: 403, description: 'Forbidden (not the owner or insufficient role)' })
+  @ApiResponse({ status: 404, description: 'Event not found' })
+  update(
+    @Param('id') id: string,
+    @Body() body: UpdateEventDto,
+  ): Event {
+    return this.eventsService.update(id, body);
+  }
+
+  /**
+   * PATCH /api/events/:id/publish
+   * Admin-only: set isPublished = true | false.
+   * Organizers cannot publish; they must request promotion from an admin.
+   */
+  @ApiBearerAuth()
+  @Patch(':id/publish')
+  @UseGuards(RolesGuard)
+  @Roles('admin')
+  @ApiOperation({
+    summary: 'Publish or unpublish an event (admin only)',
+    description:
+      'Admin-only endpoint to toggle the publication status of an event. ' +
+      'Send { "isPublished": true } to publish or false to unpublish.',
+  })
+  @ApiParam({ name: 'id', example: 'evt-101', description: 'Event ID' })
+  @ApiResponse({ status: 200, description: 'Publication status updated' })
+  @ApiResponse({ status: 401, description: 'Unauthorized' })
+  @ApiResponse({ status: 403, description: 'Forbidden (requires admin role)' })
+  @ApiResponse({ status: 404, description: 'Event not found' })
+  setPublished(
+    @Param('id') id: string,
+    @Body() body: PublishEventDto,
+  ): Event {
+    return this.eventsService.setPublished(id, body);
   }
 
   /**
    * DELETE /api/events/:id
-   * Protected route: requires JWT Bearer authentication (via global JwtAuthGuard)
-   * and role check via RolesGuard ('admin').
+   * Resource-level ownership guard: admin OR the organizer who owns the event.
    */
   @ApiBearerAuth()
   @Delete(':id')
-  @UseGuards(RolesGuard)
-  @Roles('admin')
+  @UseGuards(RolesGuard, EventOwnershipGuard)
+  @Roles('admin', 'organizer')
+  @CheckEventPolicy('delete')
   @HttpCode(HttpStatus.NO_CONTENT)
   @ApiOperation({
     summary: 'Delete an event by ID',
-    description: 'Protected endpoint requiring Bearer authentication and admin role.',
+    description:
+      'Admin may delete any event. Organizer may only delete events they own.',
   })
   @ApiParam({ name: 'id', example: 'evt-101', description: 'Event ID to delete' })
   @ApiResponse({ status: 204, description: 'Event deleted successfully' })
   @ApiResponse({ status: 401, description: 'Unauthorized' })
-  @ApiResponse({ status: 403, description: 'Forbidden (requires admin role)' })
+  @ApiResponse({ status: 403, description: 'Forbidden (not the owner or insufficient role)' })
   @ApiResponse({ status: 404, description: 'Event not found' })
   remove(@Param('id') id: string): void {
     this.eventsService.remove(id);

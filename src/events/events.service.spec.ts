@@ -215,6 +215,18 @@ describe('EventsService', () => {
       expect(retrieved).toEqual(created);
     });
 
+    it('should record organizerId when provided', () => {
+      const dto = {
+        title: 'Org Event',
+        description: 'By organizer.',
+        location: 'Hall A',
+        eventDate: '2026-12-25T09:00:00.000Z',
+        category: 'technology',
+      };
+      const created = service.create(dto, 6);
+      expect(created.organizerId).toBe(6);
+    });
+
     it('should throw BadRequestException if required field is missing', () => {
       const invalidData = {
         title: '',
@@ -227,6 +239,34 @@ describe('EventsService', () => {
       expect(() => service.create(invalidData as any)).toThrow(
         BadRequestException,
       );
+    });
+  });
+
+  describe('update', () => {
+    it('should update mutable fields of an existing event', () => {
+      const updated = service.update('evt-101', { title: 'New Title', location: 'New Room' });
+      expect(updated.title).toBe('New Title');
+      expect(updated.location).toBe('New Room');
+    });
+
+    it('should throw NotFoundException for non-existent id', () => {
+      expect(() => service.update('evt-999', { title: 'X' })).toThrow(NotFoundException);
+    });
+  });
+
+  describe('setPublished', () => {
+    it('should set isPublished to false (unpublish)', () => {
+      const result = service.setPublished('evt-101', { isPublished: false });
+      expect(result.isPublished).toBe(false);
+    });
+
+    it('should set isPublished to true (publish)', () => {
+      const result = service.setPublished('evt-105', { isPublished: true });
+      expect(result.isPublished).toBe(true);
+    });
+
+    it('should throw NotFoundException for non-existent id', () => {
+      expect(() => service.setPublished('evt-999', { isPublished: true })).toThrow(NotFoundException);
     });
   });
 });

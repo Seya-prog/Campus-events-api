@@ -1,6 +1,9 @@
+import { Reflector } from '@nestjs/core';
 import { Test, TestingModule } from '@nestjs/testing';
 import type { Response } from 'express';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { EventOwnershipGuard } from '../common/guards/event-ownership.guard.js';
+import { EventPolicy } from '../common/policies/event.policy.js';
 import { EventsController } from './events.controller.js';
 import { EventsService } from './events.service.js';
 
@@ -13,6 +16,12 @@ describe('EventsController', () => {
     res.setHeader = vi.fn().mockReturnValue(res);
     return res as Response;
   };
+
+  /** Fake req with an admin user so ownership guard passes */
+  const mockAdminReq = () => ({
+    user: { id: 9, email: 'admin@campus.et', roles: ['admin'] },
+    params: {},
+  });
 
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
@@ -30,13 +39,21 @@ describe('EventsController', () => {
             }),
             findUpcoming: vi.fn().mockReturnValue([]),
             findPublished: vi.fn().mockReturnValue([]),
-            findOne: vi.fn().mockReturnValue({ id: 'evt-101' }),
+            findOne: vi.fn().mockReturnValue({ id: 'evt-101', organizerId: 9 }),
             findSessionsByEventId: vi.fn().mockReturnValue([]),
             findSession: vi.fn().mockReturnValue({ id: 'ses-201' }),
             create: vi.fn().mockReturnValue({ id: 'evt-101' }),
+            update: vi.fn().mockReturnValue({ id: 'evt-101' }),
+            setPublished: vi.fn().mockReturnValue({ id: 'evt-101', isPublished: true }),
             remove: vi.fn(),
           },
         },
+        EventPolicy,
+        {
+          provide: EventOwnershipGuard,
+          useValue: { canActivate: vi.fn().mockReturnValue(true) },
+        },
+        Reflector,
       ],
     }).compile();
 
@@ -112,7 +129,7 @@ describe('EventsController', () => {
   });
 
   describe('create', () => {
-    it('should call service.create with body', () => {
+    it('should call service.create with body and organizerId from req.user', () => {
       const body = {
         title: 'New Event',
         description: 'Description',
@@ -120,8 +137,25 @@ describe('EventsController', () => {
         eventDate: '2026-12-04T09:00:00.000Z',
         category: 'technology',
       };
-      controller.create(body);
-      expect(service.create).toHaveBeenCalledWith(body);
+      const req = mockAdminReq() as any;
+      controller.create(body, req);
+      expect(service.create).toHaveBeenCalledWith(body, 9);
+    });
+  });
+
+  describe('update', () => {
+    it('should call service.update with id and body', () => {
+      const body = { title: 'Updated title' };
+      controller.update('evt-101', body);
+      expect(service.update).toHaveBeenCalledWith('evt-101', body);
+    });
+  });
+
+  describe('setPublished', () => {
+    it('should call service.setPublished with id and body', () => {
+      const body = { isPublished: true };
+      controller.setPublished('evt-101', body);
+      expect(service.setPublished).toHaveBeenCalledWith('evt-101', body);
     });
   });
 

@@ -8,6 +8,7 @@ export const ROLES = [
   'staff',
   'organizer',
   'admin',
+  'student',   // Campus Fair: can browse published events
 ] as const;
 export type Role = (typeof ROLES)[number];
 
@@ -18,6 +19,13 @@ export interface User {
   roles: Role[];
   restaurantId?: number;
   refreshHash: string | null;
+}
+
+/** Subset placed on req.user by JwtStrategy — safe to use in guards/policies */
+export interface AuthUser {
+  id: number;
+  email: string;
+  roles: string[];
 }
 
 @Injectable()
@@ -73,6 +81,42 @@ export class UsersService implements OnModuleInit {
         email: 'staff@example.et',
         passwordHash,
         roles: ['staff', 'organizer', 'admin'],
+        refreshHash: null,
+      });
+
+      // 6. Campus Fair: Organizer 1 (owns evt-101, evt-102)
+      this.users.push({
+        id: this.nextId++,
+        email: 'organizer1@campus.et',
+        passwordHash,
+        roles: ['organizer'],
+        refreshHash: null,
+      });
+
+      // 7. Campus Fair: Organizer 2 (owns evt-103)
+      this.users.push({
+        id: this.nextId++,
+        email: 'organizer2@campus.et',
+        passwordHash,
+        roles: ['organizer'],
+        refreshHash: null,
+      });
+
+      // 8. Campus Fair: Student (browse-only)
+      this.users.push({
+        id: this.nextId++,
+        email: 'student@campus.et',
+        passwordHash,
+        roles: ['student'],
+        refreshHash: null,
+      });
+
+      // 9. Campus Fair: Administrator
+      this.users.push({
+        id: this.nextId++,
+        email: 'admin@campus.et',
+        passwordHash,
+        roles: ['admin'],
         refreshHash: null,
       });
     }
