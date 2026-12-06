@@ -61,4 +61,30 @@ export class MailService {
       return { sent: false };
     }
   }
+
+  async sendEventUpdated(
+    to: string,
+    eventTitle: string,
+  ): Promise<{ sent: boolean }> {
+    if (!this.transporter) {
+      return { sent: false };
+    }
+
+    const safeTitle = escapeHtml(eventTitle);
+
+    try {
+      await this.transporter.sendMail({
+        from: this.fromAddress,
+        to,
+        subject: `Campus Fair event updated: ${eventTitle}`,
+        text: `Your event "${eventTitle}" was updated by an administrator.`,
+        html: `<p>Your Campus Fair event <strong>${safeTitle}</strong> was updated by an administrator.</p>`,
+      });
+      return { sent: true };
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      this.logger.error(`Failed to send event update email to ${to}: ${detail}`);
+      return { sent: false };
+    }
+  }
 }

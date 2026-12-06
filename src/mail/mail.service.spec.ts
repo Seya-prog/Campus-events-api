@@ -88,4 +88,29 @@ describe('MailService', () => {
     expect(res).toEqual({ sent: false });
     expect(nodemailer.createTransport).not.toHaveBeenCalled();
   });
+
+  it('should send HTML-escaped event update email and catch provider errors', async () => {
+    sendMailMock.mockResolvedValueOnce({ messageId: 'msg-2' });
+    const service = new MailService(
+      makeConfig({
+        SMTP_HOST: 'smtp.mailtrap.io',
+        SMTP_PORT: '587',
+        SMTP_USER: 'user1',
+        SMTP_PASS: 'pass1',
+      }),
+    );
+
+    const ok = await service.sendEventUpdated('org@campus.et', 'AI <Symposium>');
+    expect(ok).toEqual({ sent: true });
+    expect(sendMailMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        to: 'org@campus.et',
+        html: expect.stringContaining('AI &lt;Symposium&gt;'),
+      }),
+    );
+
+    sendMailMock.mockRejectedValueOnce(new Error('SMTP timeout'));
+    const failed = await service.sendEventUpdated('org@campus.et', 'AI Symposium');
+    expect(failed).toEqual({ sent: false });
+  });
 });

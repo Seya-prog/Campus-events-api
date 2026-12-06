@@ -8,5 +8,6 @@ export interface Event {
   isPublished: boolean;
   /** ID of the organizer who owns this event (undefined = system/admin-created) */
   organizerId?: number;
+  /** Stored poster filename inside ./uploads (never trust originalname) */
+  posterFile?: string;
 }
-

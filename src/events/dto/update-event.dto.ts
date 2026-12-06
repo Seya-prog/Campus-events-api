@@ -1,5 +1,5 @@
 import { ApiPropertyOptional } from '@nestjs/swagger';
-import { IsBoolean, IsISO8601, IsOptional, IsString, IsNotEmpty } from 'class-validator';
+import { IsISO8601, IsOptional, IsString, IsNotEmpty } from 'class-validator';
 
 export class UpdateEventDto {
   @ApiPropertyOptional({ example: 'Updated Hackathon 2026', description: 'New event title' })

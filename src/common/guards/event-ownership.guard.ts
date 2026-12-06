@@ -1,7 +1,6 @@
 import {
   CanActivate,
   ExecutionContext,
-  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -15,14 +14,9 @@ import { EventPolicy } from '../policies/event.policy.js';
 /**
  * Guards routes that target a specific event (:id param).
  *
- * 1. Reads the required EventAction from @CheckEventPolicy() metadata.
- * 2. Loads the event from EventsService → 404 if not found.
- * 3. Runs EventPolicy.can() → 403 if denied.
- * 4. Attaches the loaded event to req.event for the controller to use.
- *
- * Privacy rule: We return 404 (not 403) only when the event genuinely
- * does not exist.  For authorization failures we return 403 so the
- * caller knows they are authenticated but not permitted.
+ * Privacy rule: When an event does not exist OR the caller does not own it,
+ * throw NotFoundException (404) with the identical message so non-owners
+ * cannot probe whether an event ID exists.
  */
 @Injectable()
 export class EventOwnershipGuard implements CanActivate {
@@ -38,27 +32,22 @@ export class EventOwnershipGuard implements CanActivate {
       [ctx.getHandler(), ctx.getClass()],
     );
 
-    // No policy metadata → guard is not applicable on this route
     if (!action) return true;
 
     const req = ctx.switchToHttp().getRequest();
     const user = req.user as AuthUser;
     const id: string = req.params?.id;
 
-    // Load event — throws NotFoundException (→ 404) if missing
+    // Load event — throws NotFoundException (404) if missing
     const event = this.eventsService.findOne(id);
 
-    // Cache on request so controller can reuse without a second lookup
-    req.event = event;
-
-    // Apply policy
+    // Apply policy — throw identical 404 when caller lacks ownership/management rights
     const allowed = this.eventPolicy.can(user, action, event);
     if (!allowed) {
-      throw new ForbiddenException(
-        `You do not have permission to ${action} this event`,
-      );
+      throw new NotFoundException(`Event with ID '${id}' not found`);
     }
 
+    req.event = event;
     return true;
   }
 }

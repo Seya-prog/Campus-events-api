@@ -79,4 +79,34 @@ describe('EventPolicy', () => {
     it('student may NOT publish', () =>
       expect(policy.can(student, 'publish', ownedEvent)).toBe(false));
   });
+
+  describe('canManage', () => {
+    it('allows ADMIN and owning ORGANIZER regardless of role casing', () => {
+      expect(policy.canManage({ id: 99, role: 'ADMIN' }, ownedEvent)).toBe(true);
+      expect(policy.canManage({ id: 6, role: 'ORGANIZER' }, ownedEvent)).toBe(true);
+    });
+
+    it('denies non-owner ORGANIZER and STUDENT', () => {
+      expect(policy.canManage({ id: 7, role: 'ORGANIZER' }, ownedEvent)).toBe(false);
+      expect(policy.canManage({ id: 8, role: 'STUDENT' }, ownedEvent)).toBe(false);
+    });
+  });
+
+  describe('canView', () => {
+    const unpublishedOwned: Event = { ...ownedEvent, id: 'evt-unpub', isPublished: false };
+
+    it('allows everyone to view published events', () => {
+      expect(policy.canView(null, ownedEvent)).toBe(true);
+      expect(policy.canView(student, ownedEvent)).toBe(true);
+      expect(policy.canView(organizer2, ownedEvent)).toBe(true);
+    });
+
+    it('allows only ADMIN and owner ORGANIZER to view unpublished events', () => {
+      expect(policy.canView(admin, unpublishedOwned)).toBe(true);
+      expect(policy.canView(organizer1, unpublishedOwned)).toBe(true);
+      expect(policy.canView(organizer2, unpublishedOwned)).toBe(false);
+      expect(policy.canView(student, unpublishedOwned)).toBe(false);
+      expect(policy.canView(null, unpublishedOwned)).toBe(false);
+    });
+  });
 });

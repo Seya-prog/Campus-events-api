@@ -2,58 +2,68 @@ import { Injectable } from '@nestjs/common';
 import type { Event } from '../../events/entities/event.entity.js';
 import type { AuthUser } from '../../users/users.service.js';
 
-/**
- * Actions a caller can attempt on a Campus Fair event.
- *
- * | Action       | Who may perform it                                   |
- * |--------------|------------------------------------------------------|
- * | read         | Everyone (public) – handled at route level           |
- * | create       | admin, organizer                                     |
- * | update       | admin OR the organizer who owns the event            |
- * | delete       | admin OR the organizer who owns the event            |
- * | publish      | admin only                                           |
- */
 export type EventAction = 'create' | 'read' | 'update' | 'delete' | 'publish';
+
+export type PolicyUser = Pick<AuthUser, 'id'> & {
+  roles?: string[];
+  role?: string;
+};
 
 @Injectable()
 export class EventPolicy {
+  private hasRole(user: PolicyUser | undefined | null, target: string): boolean {
+    if (!user) return false;
+    const targetLower = target.toLowerCase();
+    const roleList = Array.isArray(user.roles)
+      ? user.roles
+      : user.role
+        ? [user.role]
+        : [];
+    return roleList.some((r) => r.toLowerCase() === targetLower);
+  }
+
+  /**
+   * True when the caller is an ADMIN or the ORGANIZER who owns the event.
+   * Reused by events, sessions, and poster uploads.
+   */
+  canManage(user: PolicyUser | undefined | null, event: Event): boolean {
+    if (!user) return false;
+    if (this.hasRole(user, 'admin')) return true;
+    if (this.hasRole(user, 'organizer')) {
+      return event.organizerId !== undefined && event.organizerId === user.id;
+    }
+    return false;
+  }
+
+  /**
+   * Published events are visible to everyone; unpublished events only to ADMIN or the owner.
+   */
+  canView(user: PolicyUser | undefined | null, event: Event): boolean {
+    if (event.isPublished) return true;
+    return this.canManage(user, event);
+  }
+
   /**
    * Returns true when `user` may perform `action` on `event`.
    * Pass `null` for `event` on collection-level checks (create).
    */
-  can(user: AuthUser, action: EventAction, event: Event | null = null): boolean {
-    const isAdmin = user.roles.includes('admin');
-    const isOrganizer = user.roles.includes('organizer');
+  can(user: PolicyUser, action: EventAction, event: Event | null = null): boolean {
+    const isAdmin = this.hasRole(user, 'admin');
+    const isOrganizer = this.hasRole(user, 'organizer');
 
     switch (action) {
       case 'read':
-        // Public – guard bypasses this; included for completeness
-        return true;
+        return event === null ? true : this.canView(user, event);
 
       case 'create':
-        // Admins and organizers may create events
         return isAdmin || isOrganizer;
 
       case 'update':
-        // Admin may update any event.
-        // Organizer may only update events they own.
-        if (isAdmin) return true;
-        if (isOrganizer && event !== null) {
-          return event.organizerId === user.id;
-        }
-        return false;
-
       case 'delete':
-        // Admin may delete any event.
-        // Organizer may only delete events they own.
-        if (isAdmin) return true;
-        if (isOrganizer && event !== null) {
-          return event.organizerId === user.id;
-        }
-        return false;
+        if (event === null) return isAdmin;
+        return this.canManage(user, event);
 
       case 'publish':
-        // Only admins may publish/unpublish events
         return isAdmin;
 
       default: {

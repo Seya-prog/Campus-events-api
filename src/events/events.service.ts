@@ -1,13 +1,21 @@
 import {
   BadRequestException,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
+import { existsSync, rmSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { EventPolicy, type PolicyUser } from '../common/policies/event.policy.js';
+import { MailService } from '../mail/mail.service.js';
+import { UsersService } from '../users/users.service.js';
 import { CreateEventDto } from './dto/create-event.dto.js';
 import { FindEventsQueryDto } from './dto/find-events-query.dto.js';
-import { PublishEventDto } from './dto/publish-event.dto.js';
 import { PaginatedEventsResponse } from './dto/paginated-events.dto.js';
+import { PublishEventDto } from './dto/publish-event.dto.js';
 import { UpdateEventDto } from './dto/update-event.dto.js';
+import { UpdateSessionDto } from './dto/update-session.dto.js';
 import { Event } from './entities/event.entity.js';
 import { Session } from './entities/session.entity.js';
 
@@ -19,6 +27,45 @@ import { Session } from './entities/session.entity.js';
  */
 @Injectable()
 export class EventsService {
+  private readonly logger = new Logger(EventsService.name);
+  private readonly fallbackPolicy = new EventPolicy();
+
+  constructor(
+    @Optional() private readonly eventPolicy?: EventPolicy,
+    @Optional() private readonly usersService?: UsersService,
+    @Optional() private readonly mailService?: MailService,
+  ) {}
+
+  private get policy(): EventPolicy {
+    return this.eventPolicy ?? this.fallbackPolicy;
+  }
+
+  private deletePosterFile(filename: string | undefined): void {
+    if (!filename) return;
+    const fullPath = resolve(process.cwd(), 'uploads', filename);
+    if (existsSync(fullPath)) {
+      rmSync(fullPath, { force: true });
+    }
+  }
+
+  private async notifyOrganizerOnAdminUpdate(
+    organizerId: number,
+    eventTitle: string,
+  ): Promise<void> {
+    if (!this.usersService || !this.mailService) return;
+    try {
+      const organizer = await this.usersService.findById(organizerId);
+      if (organizer?.email) {
+        await this.mailService.sendEventUpdated(organizer.email, eventTitle);
+      }
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `Failed to notify organizer ${organizerId} for event update: ${detail}`,
+      );
+    }
+  }
+
   private events: Event[] = [
     {
       id: 'evt-101',
@@ -259,18 +306,39 @@ export class EventsService {
   }
 
   /**
+   * Return one event by ID if visible to the viewer (published, or admin/owner).
+   */
+  findOneForViewer(id: string, user?: PolicyUser | null): Event {
+    const event = this.findOne(id);
+    if (!this.policy.canView(user, event)) {
+      throw new NotFoundException(`Event with ID '${id}' not found`);
+    }
+    return event;
+  }
+
+  /**
    * Return sessions belonging to an event
    */
-  findSessionsByEventId(eventId: string): Session[] {
-    this.findOne(eventId);
+  findSessionsByEventId(eventId: string, user?: PolicyUser | null): Session[] {
+    const event = this.findOne(eventId);
+    if (user !== undefined && !this.policy.canView(user, event)) {
+      throw new NotFoundException(`Event with ID '${eventId}' not found`);
+    }
     return this.sessions.filter((s) => s.eventId === eventId);
   }
 
   /**
    * Return one session belonging to a specific event
    */
-  findSession(eventId: string, sessionId: string): Session {
-    this.findOne(eventId);
+  findSession(
+    eventId: string,
+    sessionId: string,
+    user?: PolicyUser | null,
+  ): Session {
+    const event = this.findOne(eventId);
+    if (user !== undefined && !this.policy.canView(user, event)) {
+      throw new NotFoundException(`Event with ID '${eventId}' not found`);
+    }
     const session = this.sessions.find(
       (s) => s.id === sessionId && s.eventId === eventId,
     );
@@ -319,12 +387,15 @@ export class EventsService {
   }
 
   /**
-   * Partially update an event's mutable fields (title, description,
-   * location, eventDate, category). isPublished is intentionally
-   * excluded — use setPublished() for that (admin-only action).
+   * Partially update an event's mutable fields. Enforces EventPolicy.canManage
+   * when `user` is provided, and notifies the organizer when an admin edits.
    */
-  update(id: string, dto: UpdateEventDto): Event {
+  update(id: string, dto: UpdateEventDto, user?: PolicyUser): Event {
     const event = this.findOne(id);
+
+    if (user !== undefined && !this.policy.canManage(user, event)) {
+      throw new NotFoundException(`Event with ID '${id}' not found`);
+    }
 
     if (dto.title !== undefined) event.title = dto.title;
     if (dto.description !== undefined) event.description = dto.description;
@@ -337,7 +408,94 @@ export class EventsService {
       event.eventDate = new Date(dto.eventDate).toISOString();
     }
 
+    if (
+      user !== undefined &&
+      event.organizerId !== undefined &&
+      user.id !== event.organizerId
+    ) {
+      void this.notifyOrganizerOnAdminUpdate(event.organizerId, event.title);
+    }
+
     return event;
+  }
+
+  /**
+   * Partially update a session under its parent event.
+   * Enforces parent event existence, session-to-event link, and EventPolicy.canManage.
+   */
+  updateSession(
+    eventId: string,
+    sessionId: string,
+    dto: UpdateSessionDto,
+    user?: PolicyUser,
+  ): Session {
+    const event = this.findOne(eventId);
+    const session = this.sessions.find(
+      (s) => s.id === sessionId && s.eventId === event.id,
+    );
+    if (!session) {
+      throw new NotFoundException(
+        `Session with ID '${sessionId}' not found for event '${eventId}'`,
+      );
+    }
+
+    if (user !== undefined && !this.policy.canManage(user, event)) {
+      throw new NotFoundException(`Event with ID '${eventId}' not found`);
+    }
+
+    if (dto.title !== undefined) session.title = dto.title;
+    if (dto.room !== undefined) session.room = dto.room;
+    if (dto.startsAt !== undefined) {
+      if (isNaN(new Date(dto.startsAt).getTime())) {
+        throw new BadRequestException('startsAt must be a valid ISO date');
+      }
+      session.startsAt = new Date(dto.startsAt).toISOString();
+    }
+    if (dto.endsAt !== undefined) {
+      if (isNaN(new Date(dto.endsAt).getTime())) {
+        throw new BadRequestException('endsAt must be a valid ISO date');
+      }
+      session.endsAt = new Date(dto.endsAt).toISOString();
+    }
+
+    return session;
+  }
+
+  /**
+   * Attach or replace an event's poster filename after checking ownership.
+   */
+  setPoster(
+    id: string,
+    posterFilename: string,
+    user?: PolicyUser,
+  ): { eventId: string; posterFile: string } {
+    const event = this.events.find((e) => e.id === id);
+    if (!event || (user !== undefined && !this.policy.canManage(user, event))) {
+      this.deletePosterFile(posterFilename);
+      throw new NotFoundException(`Event with ID '${id}' not found`);
+    }
+
+    if (event.posterFile && event.posterFile !== posterFilename) {
+      this.deletePosterFile(event.posterFile);
+    }
+    event.posterFile = posterFilename;
+
+    return { eventId: event.id, posterFile: posterFilename };
+  }
+
+  /**
+   * Resolve an event's poster file path if visible to the caller.
+   */
+  getPosterPath(id: string, user?: PolicyUser | null): string {
+    const event = this.findOneForViewer(id, user);
+    if (!event.posterFile) {
+      throw new NotFoundException(`Poster not found for event '${id}'`);
+    }
+    const fullPath = resolve(process.cwd(), 'uploads', event.posterFile);
+    if (!existsSync(fullPath)) {
+      throw new NotFoundException(`Poster not found for event '${id}'`);
+    }
+    return fullPath;
   }
 
   /**
@@ -350,14 +508,20 @@ export class EventsService {
   }
 
   /**
-   * Delete an event by ID
+   * Delete an event by ID, enforcing EventPolicy.canManage when `user` is provided.
    */
-  remove(id: string): void {
+  remove(id: string, user?: PolicyUser): void {
     const index = this.events.findIndex((e) => e.id === id);
     if (index === -1) {
       throw new NotFoundException(`Event with ID '${id}' not found`);
     }
+
+    const event = this.events[index];
+    if (user !== undefined && !this.policy.canManage(user, event)) {
+      throw new NotFoundException(`Event with ID '${id}' not found`);
+    }
+
+    this.deletePosterFile(event.posterFile);
     this.events.splice(index, 1);
   }
 }
-

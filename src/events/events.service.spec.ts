@@ -1,5 +1,8 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { EventPolicy } from '../common/policies/event.policy.js';
+import type { MailService } from '../mail/mail.service.js';
+import type { UsersService } from '../users/users.service.js';
 import { EventsService } from './events.service.js';
 
 describe('EventsService', () => {
@@ -267,6 +270,83 @@ describe('EventsService', () => {
 
     it('should throw NotFoundException for non-existent id', () => {
       expect(() => service.setPublished('evt-999', { isPublished: true })).toThrow(NotFoundException);
+    });
+  });
+
+  describe('authorization & session updates', () => {
+    const adminUser = { id: 9, email: 'admin@campus.et', roles: ['admin'] };
+    const org1 = { id: 6, email: 'organizer1@campus.et', roles: ['organizer'] };
+    const org2 = { id: 7, email: 'organizer2@campus.et', roles: ['organizer'] };
+    const student = { id: 8, email: 'student@campus.et', roles: ['student'] };
+
+    it('hides unpublished evt-105 from student and non-owner, allows admin', () => {
+      expect(() => service.findOneForViewer('evt-105', student)).toThrow(NotFoundException);
+      expect(() => service.findOneForViewer('evt-105', org1)).toThrow(NotFoundException);
+      expect(service.findOneForViewer('evt-105', adminUser).id).toBe('evt-105');
+    });
+
+    it('enforces EventPolicy.canManage on update and throws NotFoundException for non-owner', () => {
+      expect(() =>
+        service.update('evt-101', { title: 'Tampered' }, org2),
+      ).toThrow(NotFoundException);
+
+      const updated = service.update('evt-101', { title: 'Owner Updated' }, org1);
+      expect(updated.title).toBe('Owner Updated');
+    });
+
+    it('updates a session when caller owns parent event or is admin, and rejects mismatches with 404', () => {
+      const updated = service.updateSession(
+        'evt-101',
+        'ses-201',
+        { title: 'Updated Keynote', room: 'Room 999' },
+        org1,
+      );
+      expect(updated.title).toBe('Updated Keynote');
+      expect(updated.room).toBe('Room 999');
+
+      // Wrong organizer -> 404
+      expect(() =>
+        service.updateSession('evt-101', 'ses-201', { title: 'No' }, org2),
+      ).toThrow(NotFoundException);
+
+      // Session belongs to evt-102, not evt-101 -> 404
+      expect(() =>
+        service.updateSession('evt-101', 'ses-203', { title: 'Cross' }, adminUser),
+      ).toThrow(NotFoundException);
+    });
+
+    it('triggers MailService.sendEventUpdated when admin edits an organizer event', async () => {
+      const mockUsers = {
+        findById: vi.fn().mockResolvedValue({
+          id: 6,
+          email: 'organizer1@campus.et',
+          roles: ['organizer'],
+        }),
+      } as unknown as UsersService;
+      const mockMail = {
+        sendEventUpdated: vi.fn().mockResolvedValue({ sent: true }),
+      } as unknown as MailService;
+
+      const wiredService = new EventsService(
+        new EventPolicy(),
+        mockUsers,
+        mockMail,
+      );
+
+      const updated = wiredService.update(
+        'evt-101',
+        { title: 'Admin Edited Title' },
+        adminUser,
+      );
+      expect(updated.title).toBe('Admin Edited Title');
+
+      // Allow fire-and-forget async notification promise to resolve
+      await vi.waitFor(() => {
+        expect(mockMail.sendEventUpdated).toHaveBeenCalledWith(
+          'organizer1@campus.et',
+          'Admin Edited Title',
+        );
+      });
     });
   });
 });

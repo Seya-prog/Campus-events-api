@@ -758,4 +758,43 @@ sequenceDiagram
 #### 6. Why does Addis Eats issue its own tokens after the provider callback?
 External provider tokens (e.g. from Google or Apple) are intended exclusively for the provider's resource servers and do not contain Addis Eats domain-specific roles (`courier`, `restaurant`, `staff`), ownership scopes, or session revocation mechanisms. After verifying the external ID token, Addis Eats provisions or matches the internal user, determines their internal permissions, and issues its own access and refresh tokens.
 
+---
+
+## Campus Fair Authorization Architecture (Resource-Level Policy & Extras)
+
+### Roles and Permissions
+Three Campus Fair roles govern event and session operations:
+- **`admin`**: Full access across all events and sessions (create, view published and unpublished, update/delete any event or session, publish/unpublish, upload posters).
+- **`organizer`**: May create events (becoming the owner via `organizerId = req.user.id`), view published events and their own unpublished events, and update/delete/upload posters **only for events they own** (and sessions under those events).
+- **`student`**: Read-only access to **published** events and their sessions. Write endpoints (`POST`, `PATCH`, `DELETE`, poster upload) are rejected with `403 Forbidden`.
+
+### Ownership & 403 vs. 404 Privacy Rule
+- **Ownership**: Stored on each event as `organizerId`, set exclusively from `req.user.id` on creation (never read from the request body). Sessions inherit ownership from their parent event (`session.eventId === event.id`).
+- **Why students get `403` and other organizers get `404`**:
+  - A signed-in `student` is stopped early by `RolesGuard` (`@Roles('ADMIN', 'ORGANIZER')`) with **`403 Forbidden`** because their role is never permitted to perform write actions.
+  - An `organizer` who attempts to view an unpublished event or modify/delete/upload a poster for an event owned by another organizer receives **`404 Not Found`** (with the exact same message as a missing ID), preventing resource existence enumeration/harvesting.
+
+### Where Each Check Lives
+1. **Pipeline (`JwtAuthGuard`, `RolesGuard`, `ThrottlerGuard`, `RequestIdMiddleware`, `AllExceptionsFilter`, `RequestTimeInterceptor`)**: Verifies JWTs, enforces rate limits (`100/60s` global, `5/60s` login, `30/60s` writes, `10/60s` uploads), and performs coarse role gating before DTO validation or service lookups.
+2. **`EventPolicy` (`src/common/policies/event.policy.ts`)**: Pure, side-effect-free decision methods `canManage(user, event)` and `canView(user, event)`.
+3. **`EventOwnershipGuard` (`src/common/guards/event-ownership.guard.ts`)**: Route-level guard on `PATCH/DELETE /api/events/:id` that loads the event and throws `404` if missing or denied by `EventPolicy`.
+4. **`EventsService` (`src/events/events.service.ts`)**: Re-applies `EventPolicy.canManage` / `canView` inside service methods (`update`, `updateSession`, `remove`, `setPoster`, `findOneForViewer`, `getPosterPath`) so non-HTTP callers cannot bypass ownership, verifies `session.eventId === event.id` before updating a session, cleans up orphan poster files, and notifies the organizer via `MailService.sendEventUpdated()` when an admin edits their event.
+
+### Running the Tests
+```bash
+# Unit tests (including EventPolicy, EventOwnershipGuard, EventsService, MailService, Tasks, Uploads)
+npm test
+
+# Campus Fair authorization e2e suite (covers all event, session, poster, mail, and throttle checks)
+npx vitest run --config ./vitest.config.e2e.ts test/campus-fair-authz.e2e-spec.ts
+
+# Task Manager e2e suite
+npx vitest run --config ./vitest.config.e2e.ts test/task-manager.e2e-spec.ts
+
+# Build and lint
+npm run build
+npm run lint
+```
+
+
 
