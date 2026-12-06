@@ -6,8 +6,17 @@ import { ExtractJwt, Strategy } from 'passport-jwt';
 type JwtPayload = {
   sub: number;
   email: string;
-  roles: string[];
+  roles?: string[];
+  role?: string;
 };
+
+function resolveJwtSecret(config: ConfigService): string {
+  try {
+    return config.getOrThrow<string>('JWT_ACCESS_SECRET');
+  } catch {
+    return config.getOrThrow<string>('JWT_SECRET');
+  }
+}
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
@@ -15,16 +24,17 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey: config.getOrThrow<string>('JWT_ACCESS_SECRET'),
+      secretOrKey: resolveJwtSecret(config),
       algorithms: ['HS256'],
     });
   }
 
   async validate(payload: JwtPayload) {
+    const roles = payload.roles ?? (payload.role ? [payload.role] : []);
     return {
       id: payload.sub,
       email: payload.email,
-      roles: payload.roles,
+      roles,
     };
   }
 }

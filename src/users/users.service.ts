@@ -1,5 +1,7 @@
-import { Injectable, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnModuleInit, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import * as argon2 from 'argon2';
+import bcrypt from 'bcrypt';
 
 export const ROLES = [
   'customer',
@@ -8,12 +10,14 @@ export const ROLES = [
   'staff',
   'organizer',
   'admin',
-  'student',   // Campus Fair: can browse published events
+  'student', // Campus Fair: can browse published events
+  'user', // Task Manager: standard user role
 ] as const;
 export type Role = (typeof ROLES)[number];
 
 export interface User {
   readonly id: number;
+  name?: string;
   email: string;
   passwordHash: string;
   roles: Role[];
@@ -32,6 +36,8 @@ export interface AuthUser {
 export class UsersService implements OnModuleInit {
   private users: User[] = [];
   private nextId = 1;
+
+  constructor(@Optional() private readonly config?: ConfigService) {}
 
   async onModuleInit() {
     // Seed default classroom demo users covering all roles
@@ -119,18 +125,44 @@ export class UsersService implements OnModuleInit {
         roles: ['admin'],
         refreshHash: null,
       });
+
+      // 10. Optional Task Manager seeded staff account from .env
+      const seedStaffEmail = this.config?.get<string>('SEED_STAFF_EMAIL')?.trim().toLowerCase();
+      const seedStaffPassword = this.config?.get<string>('SEED_STAFF_PASSWORD');
+      if (
+        seedStaffEmail &&
+        seedStaffPassword &&
+        !this.users.some((u) => u.email === seedStaffEmail)
+      ) {
+        this.users.push({
+          id: this.nextId++,
+          name: 'Staff Admin',
+          email: seedStaffEmail,
+          passwordHash: await bcrypt.hash(seedStaffPassword, 12),
+          roles: ['staff'],
+          refreshHash: null,
+        });
+      }
     }
   }
 
+  private toCopy(user: User): User {
+    return { ...user, roles: [...user.roles] };
+  }
+
   async findByEmail(email: string): Promise<User | undefined> {
-    return this.users.find((user) => user.email === email);
+    const normalized = email.trim().toLowerCase();
+    const user = this.users.find((u) => u.email === normalized);
+    return user ? this.toCopy(user) : undefined;
   }
 
   async findById(id: number): Promise<User | undefined> {
-    return this.users.find((user) => user.id === id);
+    const user = this.users.find((u) => u.id === id);
+    return user ? this.toCopy(user) : undefined;
   }
 
   async create(data: {
+    name?: string;
     email: string;
     passwordHash: string;
     roles?: Role[];
@@ -138,22 +170,23 @@ export class UsersService implements OnModuleInit {
   }): Promise<User> {
     const user: User = {
       id: this.nextId++,
-      email: data.email,
+      ...(data.name !== undefined ? { name: data.name } : {}),
+      email: data.email.trim().toLowerCase(),
       passwordHash: data.passwordHash,
-      roles: data.roles ?? ['customer'],
+      roles: data.roles ? [...data.roles] : ['customer'],
       restaurantId: data.restaurantId,
       refreshHash: null,
     };
 
     this.users.push(user);
-    return user;
+    return this.toCopy(user);
   }
 
   async setRefreshHash(
     id: number,
     hash: string | null,
   ): Promise<void> {
-    const user = await this.findById(id);
+    const user = this.users.find((u) => u.id === id);
     if (user) {
       user.refreshHash = hash;
     }
